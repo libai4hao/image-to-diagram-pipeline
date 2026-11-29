@@ -8,3 +8,13 @@ build/
 dist/
 *.egg-info/
 outputs/tmp/
+
+# pip 在项目根目录留下的临时构建目录（TMPDIR 被指到 CWD 时产生）
+pip-install-*/
+pip-wheel-*/
+pip-ephem-wheel-cache-*/
+pip-modern-metadata-*/
+pip-build-tracker-*/
+pip-build-env-*/
+pip-req-build-*/
+pip-unpack-*/
