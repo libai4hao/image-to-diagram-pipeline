@@ -48,12 +48,25 @@ def plan_quadrants(
         position = quadrant["position"]
         col = 0 if position in _COLUMNS[0] else 1
         row = 0 if position in _ROWS[0] else 1
-        w, h = sizes[position]
-        boxes[quadrant["id"]] = Box(col_x[col], row_y[row], w, h)
+        # Every card fills its cell: a narrow quadrant left at its own width
+        # would leave a ragged gap against the widened column edge.
+        boxes[quadrant["id"]] = Box(col_x[col], row_y[row], col_width[col], row_height[row])
+
+    warnings: list[str] = []
+    ignored = [
+        quadrant["id"]
+        for quadrant in graph["quadrants"]
+        if quadrant.get("x") is not None or quadrant.get("y") is not None
+    ]
+    if ignored:
+        warnings.append(
+            "矩阵按 2×2 固定网格放置，已忽略象限显式坐标：" + ", ".join(ignored)
+        )
     return DiagramLayout(
         kind="matrix",
         strategy="quadrants",
         boxes=boxes,
         edges=[],
         bounds=bounding_box(boxes),
+        warnings=warnings,
     )

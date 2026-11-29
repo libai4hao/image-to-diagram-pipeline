@@ -174,9 +174,20 @@ def _balanced(
         plans.append(EdgePlan(index, "right", "left"))
         cursor += h + gutter
     plans.sort(key=lambda plan: plan.index)
+    warnings: list[str] = []
+    ignored = [
+        branch["id"]
+        for branch in branches
+        if branch.get("x") is not None or branch.get("y") is not None
+    ]
+    if ignored:
+        warnings.append(
+            "分支数超过罗盘预设，已改用双列堆叠布局，忽略分支显式坐标："
+            + ", ".join(ignored)
+        )
     return DiagramLayout(
         kind="mindmap", strategy="balanced", boxes=boxes, edges=plans,
-        bounds=bounding_box(boxes),
+        bounds=bounding_box(boxes), warnings=warnings,
     )
 
 
@@ -236,9 +247,21 @@ def _tree(
             cursor += block_height(child) + gutter
 
     place(graph["root"], 0, root_box.y)
+    warnings: list[str] = []
+    ignored = [
+        node["id"]
+        for node in graph["nodes"]
+        if node["id"] != graph["root"]
+        and (node.get("x") is not None or node.get("y") is not None)
+    ]
+    if ignored:
+        warnings.append(
+            f"density='{options.density}' 按树结构重新放置节点，忽略非根节点显式坐标："
+            + ", ".join(ignored)
+        )
     return DiagramLayout(
         kind="mindmap", strategy="tree", boxes=boxes, edges=plans,
-        bounds=bounding_box(boxes), density=options.density,
+        bounds=bounding_box(boxes), density=options.density, warnings=warnings,
     )
 
 
