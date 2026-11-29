@@ -58,7 +58,7 @@ def rank_levels(
     ids: list[str], rank_edges: list[tuple[str, str]]
 ) -> dict[str, int]:
     """Longest-path layering over a DAG (back edges already reversed)."""
-    incoming = {node_id: 0 for node_id in ids}
+    incoming = dict.fromkeys(ids, 0)
     outgoing: dict[str, list[str]] = {node_id: [] for node_id in ids}
     for source, target in rank_edges:
         outgoing[source].append(target)
@@ -185,7 +185,7 @@ def _auto_boxes(
             )
             for i, node in enumerate(nodes)
         }
-        return boxes, {node_id: 0 for node_id in ids}, "grid", {0: ids}
+        return boxes, dict.fromkeys(ids, 0), "grid", {0: ids}
 
     rank_edges: list[tuple[str, str]] = []
     for index, edge in enumerate(edges):
@@ -242,10 +242,7 @@ def _auto_boxes(
 
     boxes: dict[str, Box] = {}
     for level, items in slots.items():
-        if options.align == "center":
-            cursor = origin_cross + (global_span - spans[level]) / 2
-        else:
-            cursor = float(origin_cross)
+        cursor = origin_cross + (global_span - spans[level]) / 2 if options.align == "center" else float(origin_cross)
         for node, dummy_size, dummy in items:
             extent = cross_size(node, dummy_size, dummy)
             if not dummy:
@@ -349,7 +346,7 @@ def _assign_sides(
     # offset, so the only lever is choosing a different side).
     limit = options.max_side_edges
     if limit:
-        counts: dict[str, dict[str, int]] = {node: {s: 0 for s in SIDES} for node in boxes}
+        counts: dict[str, dict[str, int]] = {node: dict.fromkeys(SIDES, 0) for node in boxes}
         for index, (f, t) in enumerate(plans):
             counts[edges[index]["from"]][f] += 1
             counts[edges[index]["to"]][t] += 1

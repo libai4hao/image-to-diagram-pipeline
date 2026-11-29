@@ -44,8 +44,28 @@ where = ["src"]
 
 # 语言无关的 Graph JSON Schema 随包分发，跨语言调用方不必回到仓库根目录取文件
 [tool.setuptools.package-data]
-img2diagram = ["schemas/*.json"]
+img2diagram = ["py.typed", "schemas/*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+src = ["src"]
+exclude = [".venv", "build", "dist"]
+
+[tool.ruff.lint]
+# E/F 是基础正确性，I 管 import 顺序，B 抓常见陷阱，UP 保持语法现代，
+# SIM/C4/RUF 收口可读性；BLE 要求「捕获宽异常」必须显式 noqa。
+select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM", "RUF", "BLE"]
+# 中文文案里的全角标点、破折号会被 RUF001/002/003 判为「易混淆字符」
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["img2diagram"]
+
+[tool.ruff.lint.per-file-ignores]
+# 测试里大量用 try/except 断言异常，宽捕获是常规写法
+"tests/*.py" = ["BLE001"]

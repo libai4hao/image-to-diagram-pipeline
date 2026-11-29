@@ -747,6 +747,14 @@ def test_packaged_schema_copy_matches_repository_schema():
     assert repo_schema.read_text(encoding="utf-8") == packaged.read_text(encoding="utf-8")
 
 
+def test_py_typed_marker_is_shipped():
+    """PEP 561：没有 py.typed，下游类型检查器会忽略包内注解。"""
+    marker = ROOT / "src" / "img2diagram" / "py.typed"
+    assert marker.is_file()
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'img2diagram = ["py.typed", "schemas/*.json"]' in pyproject
+
+
 # ------------------------------------------------------- format list handling
 def test_normalise_formats_accepts_comma_separated_string():
     from img2diagram.pipeline import normalise_formats

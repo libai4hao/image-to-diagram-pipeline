@@ -140,7 +140,10 @@ def normalise_formats(
     available = set((registry or DEFAULT_REGISTRY).list())
     invalid = sorted(set(normalised) - available)
     if invalid:
-        raise InputError(f"Unsupported output format(s): {', '.join(invalid)}. Available: {', '.join(sorted(available))}")
+        raise InputError(
+            f"Unsupported output format(s): {', '.join(invalid)}. "
+            f"Available: {', '.join(sorted(available))}"
+        )
     return normalised
 
 
@@ -291,7 +294,7 @@ def render_graph(
             else:
                 _check_plan_matches(plan, validated)
         result: dict[str, str] = {}
-        for artifact_format, spec in zip(selected, specs):
+        for artifact_format, spec in zip(selected, specs, strict=True):
             if spec.wants_layout:
                 content = spec.render(validated, plan)
             elif spec.accepts_warnings:

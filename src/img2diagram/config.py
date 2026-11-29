@@ -30,10 +30,7 @@ def load_config_file(path: str | Path) -> dict[str, Any]:
     """Read a TOML (``tomllib``/``tomli``) or JSON config file."""
     file_path = Path(path)
     text = file_path.read_text(encoding="utf-8")
-    if file_path.suffix.lower() == ".json":
-        data = json.loads(text)
-    else:
-        data = _toml_loader().loads(text)
+    data = json.loads(text) if file_path.suffix.lower() == ".json" else _toml_loader().loads(text)
     if not isinstance(data, dict):
         raise TypeError("config file must contain a table/object")
     return data

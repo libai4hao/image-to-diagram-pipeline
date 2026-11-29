@@ -66,7 +66,7 @@ def _matrix_with_widths(widths):
     quadrants = [
         {"id": f"q{index}", "label": f"Q{index}", "position": position,
          "items": ["条目"], "width": width}
-        for index, (position, width) in enumerate(zip(positions, widths))
+        for index, (position, width) in enumerate(zip(positions, widths, strict=True))
     ]
     return {"schema_version": "1.0", "title": "m", "kind": "matrix", "quadrants": quadrants}
 

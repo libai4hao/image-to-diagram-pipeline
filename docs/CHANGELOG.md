@@ -11,6 +11,7 @@
 - **矩阵格子对齐**：列宽/行高本就取同列/同行最大值，但每张卡仍用自身尺寸，导致边缘参差。现改为卡片填满所属格子。
 - **`PipelineConfig(timeout=...)`**：`nan` / `inf` 能通过原先的 `timeout <= 0` 校验并延迟到 HTTP 层才炸，现按文档改为「正有限数」。
 - **批处理输出目录冲突**：不同 job id 清洗后可能同名（`g/one` 与 `g-one` 都落到 `build/g-one`），后一个 job 会静默覆盖前一个的产物且报告仍写成功。现在在执行前直接拒绝。
+- **工程质量**：`pyproject.toml` 补上 `[tool.ruff]` 规则集（E/F/W/I/B/UP/C4/SIM/RUF/BLE，行宽 120，忽略中文全角标点误报）并清零 9 条告警；新增 `py.typed`（PEP 561）并纳入 wheel；新增 `.github/workflows/ci.yml`（Linux 3.10/3.13 + Windows 3.13 跑 lint 与测试，独立 job 构建 wheel 校验 `py.typed` 与 schema 打包）。测试总数 238 → 239。
 
 ## 0.5.1 - Capability Matrix, Single-Flight & Sample Coverage
 

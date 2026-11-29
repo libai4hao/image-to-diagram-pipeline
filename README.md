@@ -212,11 +212,14 @@ image-to-diagram-pipeline/
 - `matrix` 当前支持标准 2×2 四象限布局；SWOT 会校验四个象限位置完整且不重复。更复杂的 N×M 矩阵可在后续扩展 schema。
 - Canvas 默认把每个一级分支渲染为一个可编辑卡片，分支内部以 Markdown 层级列表呈现；`graph.json` 始终保留每个独立子节点。需要逐节点卡片时用 `LayoutOptions(density="node")`（每个节点一张卡、父子连边），`density="hybrid"` 则只把深度 ≤ `hybrid_depth` 的节点独立成卡、更深的折叠进父卡片。
 
-## 测试
+## 测试与静态检查
 
 ```powershell
 python -m pytest
+python -m ruff check .
 ```
+
+两条命令都会在 CI（`.github/workflows/ci.yml`）里跑：Linux 上跑 Python 3.10 与 3.13、Windows 上跑 3.13，执行测试与 lint；另有一个 job 构建 wheel 并校验 `py.typed` 与打包进 wheel 的 Graph JSON Schema。包内已带 `py.typed`（PEP 561），下游可直接获得类型信息。
 
 ## License
 
