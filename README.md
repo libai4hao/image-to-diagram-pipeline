@@ -29,6 +29,7 @@
 | `process` 流程图 | Spring MVC 执行流程、审批流程、数据处理链 | 节点 + 有向边 + 边标签 | Canvas、Mermaid `flowchart` |
 | `mindmap` 思维导图 / 学习路线图 | 技术学习路线、知识树、课程大纲 | 根节点 + parent-child 层级 | Canvas、Mermaid `mindmap` |
 | `graph` 通用关系图 | 系统关系、模块依赖、拓扑图 | 节点 + 关系边 | Canvas、Mermaid `flowchart` |
+| `matrix` 矩阵图 | SWOT、四象限、优先级矩阵 | 行列位置 + 象限 + 有序条目 | Canvas 固定 2×2 布局、Mermaid 子图 |
 
 因此，Linux 应用开发学习路线图属于 `mindmap`，不是把每个分支误当成线性流程。
 
@@ -40,7 +41,7 @@
 - 从第二张源图 `Y=593` 开始优先覆盖，避开第一张底部的视频字幕/控件
 - 识别后保留九个一级主题：QT、环境搭建、数据结构及算法、基础入门、Linux 网络编程、编程语言、Linux 系统编程、设计模式、Makefile
 
-`samples/spring-mvc/` 则保留上一项需求中的 Spring MVC 线性执行流程，用来验证 `process` 图类型。两个样例共用同一套 schema 和渲染器。
+`samples/spring-mvc/` 则保留 Spring MVC 线性执行流程，用来验证 `process` 图类型。`samples/swot-flat-management/` 是第三个样例，验证 `matrix` / `swot` 四象限布局，原始条目按用户图片转录。三个样例共用同一套 CLI 和渲染入口，各图类型使用各自的布局策略。
 
 ## Windows 11 安装
 
@@ -140,6 +141,7 @@ img2diagram run `
 ```powershell
 img2diagram render .\samples\linux-roadmap\graph.json --format both --output-dir .\build\linux-roadmap
 img2diagram render .\samples\spring-mvc\graph.json --format both --output-dir .\build\spring-mvc
+img2diagram render .\samples\swot-flat-management\graph.json --format both --output-dir .\build\swot
 ```
 
 ## Obsidian 使用
@@ -158,11 +160,14 @@ image-to-diagram-pipeline/
 │   ├── merge.py               # 手动偏移拼图、可选 ORB 自动对齐
 │   ├── extract.py             # OpenAI-compatible 视觉模型提取
 │   ├── render_canvas.py       # Obsidian Canvas 渲染
-│   └── render_mermaid.py      # Mermaid mindmap / flowchart 渲染
+│   └── render_mermaid.py      # Mermaid mindmap / flowchart / matrix 渲染
 ├── samples/
 │   ├── linux-roadmap/         # 本次两张图的合并学习路线图
-│   └── spring-mvc/            # 流程图样例
+│   ├── spring-mvc/            # 流程图样例
+│   └── swot-flat-management/  # SWOT 四象限样例
 ├── templates/
+│   ├── graph-template-matrix.json
+│   └── graph-template-swot.json
 ├── docs/
 ├── tests/
 ├── pyproject.toml
@@ -173,7 +178,7 @@ image-to-diagram-pipeline/
 
 1. **图像不等于结构**：合并后的 PNG 只是来源证据；可编辑结果必须来自结构化节点与关系。
 2. **先抽取、后布局**：先保留层级/箭头，再选择 Canvas 或 Mermaid；避免 Mermaid 自动布局强行覆盖原图空间关系。
-3. **两类图走不同语义**：学习路线图用 parent-child；执行流程图用有向边和边标签。
+3. **不同图形使用不同语义**：学习路线图用 parent-child；执行流程图用有向边和边标签；矩阵图用固定位置的象限与有序条目。
 4. **不确定内容显式标注**：不静默补全模糊文字，保留 `uncertain` 字段供人工复核。
 5. **模型可替换**：只依赖 OpenAI-compatible 多模态接口；本地或云端由使用者配置。
 
@@ -183,6 +188,7 @@ image-to-diagram-pipeline/
 - 自动对齐是可选的 ORB 平移/轻微旋转估计，不保证适用于缩放差异很大的截图。
 - 视觉模型提取质量取决于原图清晰度、遮挡、模型能力；生成 `graph.json` 后建议人工校对。
 - Mermaid `mindmap` 适合表达层级，但不能精确固定每个分支的像素坐标；需要空间还原时使用 Canvas。
+- `matrix` 当前支持标准 2×2 四象限布局；SWOT 会校验四个象限位置完整且不重复。更复杂的 N×M 矩阵可在后续扩展 schema。
 - Canvas 初版将每个一级分支渲染为一个可编辑卡片，分支内部以 Markdown 层级列表呈现；`graph.json` 仍保留每个独立子节点，便于后续升级为逐节点布局。
 
 ## 测试

@@ -1,0 +1,49 @@
+{
+  "schema_version": "1.0",
+  "title": "四象限矩阵",
+  "kind": "matrix",
+  "matrix_type": "generic",
+  "matrix": {
+    "rows": 2,
+    "columns": 2
+  },
+  "quadrants": [
+    {
+      "id": "q1",
+      "label": "左上象限",
+      "position": "top-left",
+      "color": "#2685D8",
+      "items": [
+        "条目 1"
+      ]
+    },
+    {
+      "id": "q2",
+      "label": "右上象限",
+      "position": "top-right",
+      "color": "#D4A900",
+      "items": [
+        "条目 1"
+      ]
+    },
+    {
+      "id": "q3",
+      "label": "左下象限",
+      "position": "bottom-left",
+      "color": "#20B929",
+      "items": [
+        "条目 1"
+      ]
+    },
+    {
+      "id": "q4",
+      "label": "右下象限",
+      "position": "bottom-right",
+      "color": "#DB2828",
+      "items": [
+        "条目 1"
+      ]
+    }
+  ],
+  "uncertain": []
+}

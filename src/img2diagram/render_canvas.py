@@ -63,7 +63,39 @@ def render_canvas(graph: dict[str, Any]) -> dict[str, Any]:
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
 
-    if graph["kind"] == "mindmap":
+    if graph["kind"] == "matrix":
+        positions = {
+            "top-left": (60, 70),
+            "top-right": (620, 70),
+            "bottom-left": (60, 550),
+            "bottom-right": (620, 550),
+        }
+        for quadrant in graph["quadrants"]:
+            x, y = positions[quadrant["position"]]
+            color = quadrant.get("canvas_color")
+            items = []
+            for item in quadrant["items"]:
+                label = item if isinstance(item, str) else item["label"]
+                items.append(f"- {label}")
+            header_color = quadrant.get("color", "#333333")
+            text = (
+                f'<span style="color:{header_color}"><strong>{quadrant["label"]}</strong></span>'
+                + "\n\n"
+                + "\n".join(items)
+            )
+            node = {
+                "id": _id("node", quadrant["id"]),
+                "type": "text",
+                "text": text,
+                "x": x,
+                "y": y,
+                "width": int(quadrant.get("width", 500)),
+                "height": int(quadrant.get("height", 420)),
+            }
+            if color:
+                node["color"] = str(color)
+            nodes.append(node)
+    elif graph["kind"] == "mindmap":
         children = child_map(graph)
         root_id = graph["root"]
         root_node = next(n for n in graph["nodes"] if n["id"] == root_id)

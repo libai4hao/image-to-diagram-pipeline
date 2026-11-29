@@ -1,0 +1,75 @@
+{
+  "schema_version": "1.0",
+  "title": "扁平化管理SWOT分析",
+  "kind": "matrix",
+  "matrix_type": "swot",
+  "matrix": {
+    "rows": 2,
+    "columns": 2
+  },
+  "quadrants": [
+    {
+      "id": "strengths",
+      "label": "S 优势",
+      "position": "top-left",
+      "color": "#1683D8",
+      "fill": "#EAF4FC",
+      "items": [
+        "企业管理层次减少",
+        "管理成本大幅减弱",
+        "针对市场变化，反应能力更强",
+        "分权管理提高决策民主和效率",
+        "管理层控制幅度大幅增强",
+        "企业内部更容易培养人才",
+        "管理层更容易受到基层员工爱戴"
+      ]
+    },
+    {
+      "id": "weaknesses",
+      "label": "W 劣势",
+      "position": "top-right",
+      "color": "#E2B900",
+      "fill": "#FFF9DF",
+      "items": [
+        "员工间赏罚难以分明，追责较难",
+        "创业公司缺乏专业的公司结构架构师",
+        "员工缺乏主人翁意识、能力不足",
+        "人人都能参与决策，导致决策信息混乱",
+        "扁平化之下，容易形成隐晦的层级化关系",
+        "制度和人情难以明确"
+      ]
+    },
+    {
+      "id": "opportunities",
+      "label": "O 机会",
+      "position": "bottom-left",
+      "color": "#20C934",
+      "fill": "#EAFBEA",
+      "items": [
+        "管理理念比竞争对手更加先进",
+        "奉行扁平化的公司更容易吸引到应聘者",
+        "互联网为扁平化创造优渥的条件"
+      ]
+    },
+    {
+      "id": "threats",
+      "label": "T 威胁",
+      "position": "bottom-right",
+      "color": "#E02020",
+      "fill": "#FCEAEA",
+      "items": [
+        "市场有想法的人才紧缺（学习型员工）",
+        "市场尚不真正认可这种管理模式",
+        "真正硬仗打起来时，不确定自身战斗力"
+      ]
+    }
+  ],
+  "source": {
+    "images": [
+      "inputs/SWOT分析案例-扁平化管理SWOT分析.jpg"
+    ],
+    "notes": "根据用户提供的 1136x986 原图人工结构化。保留原文措辞与四象限顺序，不做事实性改写。",
+    "review_status": "transcribed_from_visible_source; manual_review_recommended"
+  },
+  "uncertain": []
+}

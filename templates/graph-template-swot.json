@@ -1,0 +1,49 @@
+{
+  "schema_version": "1.0",
+  "title": "SWOT 分析",
+  "kind": "matrix",
+  "matrix_type": "swot",
+  "matrix": {
+    "rows": 2,
+    "columns": 2
+  },
+  "quadrants": [
+    {
+      "id": "strengths",
+      "label": "S 优势",
+      "position": "top-left",
+      "color": "#1683D8",
+      "items": [
+        "替换为图片中的原始条目"
+      ]
+    },
+    {
+      "id": "weaknesses",
+      "label": "W 劣势",
+      "position": "top-right",
+      "color": "#E2B900",
+      "items": [
+        "替换为图片中的原始条目"
+      ]
+    },
+    {
+      "id": "opportunities",
+      "label": "O 机会",
+      "position": "bottom-left",
+      "color": "#20C934",
+      "items": [
+        "替换为图片中的原始条目"
+      ]
+    },
+    {
+      "id": "threats",
+      "label": "T 威胁",
+      "position": "bottom-right",
+      "color": "#E02020",
+      "items": [
+        "替换为图片中的原始条目"
+      ]
+    }
+  ],
+  "uncertain": []
+}

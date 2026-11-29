@@ -76,7 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
     extract.add_argument("images", nargs="+", type=Path)
     extract.add_argument("-o", "--output", required=True, type=Path)
     extract.add_argument("--title", default=None)
-    extract.add_argument("--kind", choices=["auto", "mindmap", "process", "graph"], default="auto")
+    extract.add_argument("--kind", choices=["auto", "mindmap", "process", "graph", "matrix"], default="auto")
 
     render = sub.add_parser("render", help="Render an edited graph.json")
     render.add_argument("graph", type=Path)
@@ -87,7 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("images", nargs="+", type=Path)
     run.add_argument("--output-dir", type=Path, default=Path("build"))
     run.add_argument("--title", default=None)
-    run.add_argument("--kind", choices=["auto", "mindmap", "process", "graph"], default="auto")
+    run.add_argument("--kind", choices=["auto", "mindmap", "process", "graph", "matrix"], default="auto")
     run.add_argument("--format", choices=["canvas", "mermaid", "both"], default="both")
     run.add_argument("--offset", type=_parse_offset, default=None,
                      help="For two overlapping images, place image 2 at X,Y relative to image 1")

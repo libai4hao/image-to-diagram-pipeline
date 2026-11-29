@@ -55,7 +55,18 @@ def extract_graph(
     schema = {
         "schema_version": "1.0",
         "title": title or "Extracted diagram",
-        "kind": "mindmap | process | graph",
+        "kind": "mindmap | process | graph | matrix",
+        "matrix_type": "generic | swot (matrix only)",
+        "quadrants": [
+            {
+                "id": "stable_id",
+                "label": "exact quadrant heading, e.g. S 优势",
+                "position": "top-left | top-right | bottom-left | bottom-right",
+                "color": "heading text color as hex",
+                "fill": "optional pale background color as hex",
+                "items": ["exact visible list item text, without inferred corrections"]
+            }
+        ],
         "root": "root node id (mindmap only)",
         "direction": "LR | RL | TB | BT (process/graph only)",
         "nodes": [
@@ -81,7 +92,13 @@ def extract_graph(
         f"Extract the image(s) as a reusable diagram. Requested kind: {kind}. "
         f"Requested title: {title or 'infer from image'}.\n\n"
         "Classify a radial/tree learning roadmap as `mindmap`; classify a numbered "
-        "execution sequence as `process`; use `graph` for other networks. For mindmaps, "
+        "execution sequence as `process`; use `matrix` for fixed row/column layouts such "
+        "as SWOT, BCG, Eisenhower, or other quadrant matrices; use `graph` for other networks. "
+        "For a SWOT matrix, set matrix_type to `swot` and define exactly four quadrants: "
+        "top-left S strengths, top-right W weaknesses, bottom-left O opportunities, "
+        "bottom-right T threats, using the source's exact titles and item text. Do not "
+        "invent blank or missing quadrant content. The matrix layout is a 2x2 grid; keep "
+        "each quadrant's list order. For mindmaps, "
         "every non-root node must have a parent and the root must have parent null. "
         "For process diagrams, use explicit directed edges and preserve arrow labels. "
         "Keep separate concepts separate; do not flatten meaningful subgroups. "

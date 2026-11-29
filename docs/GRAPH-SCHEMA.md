@@ -51,3 +51,26 @@
 ## 来源信息
 
 可以附加 `source` 对象记录原始文件名、拼接偏移、模型名称、提取日期、人工复核状态等元数据。渲染器忽略不认识的元数据字段，不会影响节点与关系。
+
+## 四象限矩阵 / SWOT
+
+```json
+{
+  "schema_version": "1.0",
+  "title": "SWOT 分析",
+  "kind": "matrix",
+  "matrix_type": "swot",
+  "matrix": {"rows": 2, "columns": 2},
+  "quadrants": [
+    {"id": "strengths", "label": "S 优势", "position": "top-left", "color": "#1683D8", "items": ["条目 1", "条目 2"]},
+    {"id": "weaknesses", "label": "W 劣势", "position": "top-right", "color": "#E2B900", "items": ["条目 1"]},
+    {"id": "opportunities", "label": "O 机会", "position": "bottom-left", "color": "#20C934", "items": ["条目 1"]},
+    {"id": "threats", "label": "T 威胁", "position": "bottom-right", "color": "#E02020", "items": ["条目 1"]}
+  ],
+  "uncertain": []
+}
+```
+
+`matrix_type` 可为 `swot` 或 `generic`。当前实现固定为 2×2；象限 `position` 只能是 `top-left`、`top-right`、`bottom-left`、`bottom-right`，四个位置必须齐全且各不重复。`items` 按原图阅读顺序保存，支持字符串或带 `label` 的对象。
+
+Canvas 使用四张固定坐标卡片保持 2×2 空间关系；Mermaid 使用上下两行、每行左右排列的子图。颜色用于标题及 Mermaid 卡片样式，不会改写条目内容。
