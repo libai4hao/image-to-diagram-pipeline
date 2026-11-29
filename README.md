@@ -139,6 +139,8 @@ img2diagram run `
   --output-dir .\build\linux-roadmap
 ```
 
+`run` 的拼图微调参数只用于恰好两张输入图；使用 `--prefer-second-from-y`、`--clear-uncovered` 或非零 `--crop-bottom` 时，还必须同时提供 `--offset` 或 `--auto-stitch`，否则会明确报错而不是静默忽略。`--clear-uncovered` 需要同时指定 `--prefer-second-from-y`。
+
 ## 不依赖视觉模型：直接使用本项目的样例
 
 仓库已经附带人工校对过的样例结构，不需要配置 API 即可立即测试导出：
@@ -261,8 +263,10 @@ print(result.graph_path, result.output_paths)
 复制并修改 [examples/workflow-manifest.json](examples/workflow-manifest.json)，把现有流程生成的 graph JSON 或图片路径写入 jobs，然后执行：
 
 ```powershell
-img2diagram batch .\examples\workflow-manifest.json --report .\build\diagram-report.json
+img2diagram batch .\examples\workflow-manifest.json --root . --report .\build\diagram-report.json
 ```
+
+CLI 的 Manifest 输入和输出路径默认限制在 Manifest 所在目录内；仓库示例使用 `../samples` 和 `../build`，因此通过 `--root .` 显式信任整个项目根目录。只有在 Manifest 来自可信来源时才应扩大这个根目录；Python API 的兼容语义见 [API 文档](docs/API.md)。
 
 ### 接入代码与示例
 

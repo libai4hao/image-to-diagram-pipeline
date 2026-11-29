@@ -109,6 +109,27 @@ def test_dense_cycle_grids_sparse_cycle_layers():
     assert layout(sparse).strategy == "layered"
 
 
+def test_undirected_cycle_detection_is_direction_independent():
+    graph = _graph(
+        [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}, {"id": "c", "label": "C"}],
+        [{"from": "a", "to": "b", "directed": False},
+         {"from": "b", "to": "c", "directed": False},
+         {"from": "a", "to": "c", "directed": False}],
+    )
+    plan = layout(graph)
+    assert plan.cycle
+    assert plan.back_edges
+    _assert_no_overlap(plan)
+
+
+def test_single_undirected_edge_is_not_a_cycle():
+    graph = _graph(
+        [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+        [{"from": "a", "to": "b", "directed": False}],
+    )
+    assert not layout(graph).cycle
+
+
 # ------------------------------------------------------- random graph invariants
 @pytest.mark.parametrize("seed", range(8))
 @pytest.mark.parametrize("size", [1, 10, 60])

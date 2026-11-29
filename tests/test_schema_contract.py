@@ -10,6 +10,7 @@ from img2diagram.schema import GraphValidationError, validate_graph
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = ROOT / "schemas" / "graph.schema.json"
 SAMPLE = ROOT / "samples/linux-roadmap/graph.json"
+MATRIX_SAMPLE = ROOT / "samples/swot-flat-management/graph.json"
 
 
 def _build_cases():
@@ -27,6 +28,26 @@ def _build_cases():
     bad_order["nodes"][1]["order"] = "2"
     bad_color = json.loads(json.dumps(valid))
     bad_color["nodes"][1]["color"] = "pink"
+    nullable_node = json.loads(json.dumps(valid))
+    nullable_node["nodes"][0].update({
+        "description": None, "shape": None, "color": None,
+        "x": None, "y": None, "width": None, "height": None,
+    })
+    nullable_edge = json.loads(json.dumps(valid))
+    if nullable_edge.get("edges"):
+        nullable_edge["edges"][0].update({"label": None, "directed": None, "color": None})
+    nullable_top = json.loads(json.dumps(valid))
+    nullable_top.update({"direction": None, "uncertain": None})
+    matrix = json.loads(MATRIX_SAMPLE.read_text(encoding="utf-8"))
+    nullable_quadrant = json.loads(json.dumps(matrix))
+    nullable_quadrant["quadrants"][0].update({
+        "color": None, "fill": None, "x": None, "y": None, "width": None, "height": None,
+    })
+    bad_quadrant_width = json.loads(json.dumps(matrix))
+    bad_quadrant_width["quadrants"][0]["width"] = -1
+    null_mindmap_root = mutate(root=None)
+    huge_coordinate = json.loads(json.dumps(valid))
+    huge_coordinate["nodes"][0]["x"] = 10 ** 1000
     return [
         pytest.param(valid, True, id="完整样例"),
         pytest.param(missing_version, False, id="缺少 schema_version"),
@@ -34,6 +55,13 @@ def _build_cases():
         pytest.param(bad_order, False, id="order 为字符串"),
         pytest.param(bad_color, False, id="节点颜色非法"),
         pytest.param(mutate(kind="process"), False, id="kind 与结构不匹配"),
+        pytest.param(nullable_node, True, id="节点可空字段"),
+        pytest.param(nullable_edge, True, id="边可空字段"),
+        pytest.param(nullable_top, True, id="顶层可空字段"),
+        pytest.param(nullable_quadrant, True, id="象限可空字段"),
+        pytest.param(bad_quadrant_width, False, id="象限宽度为负"),
+        pytest.param(null_mindmap_root, False, id="思维导图根节点为 null"),
+        pytest.param(huge_coordinate, False, id="坐标超出安全整数范围"),
     ]
 
 

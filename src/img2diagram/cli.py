@@ -108,6 +108,10 @@ def build_parser() -> argparse.ArgumentParser:
     batch = sub.add_parser("batch", help="Run a JSON manifest for existing workflows")
     batch.add_argument("manifest", type=Path)
     batch.add_argument("--continue-on-error", action="store_true")
+    batch.add_argument(
+        "--root", type=Path, default=None,
+        help="Trusted root for manifest paths (default: manifest directory)",
+    )
     batch.add_argument("--report", type=Path, default=None,
                        help="Write a JSON result report (default: beside manifest)")
 
@@ -180,7 +184,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "batch":
-            report = run_manifest(args.manifest, continue_on_error=args.continue_on_error)
+            report = run_manifest(
+                args.manifest,
+                continue_on_error=args.continue_on_error,
+                allowed_root=args.root or args.manifest.resolve().parent,
+            )
             report_path = args.report or (args.manifest.parent / "batch-report.json")
             report_path.parent.mkdir(parents=True, exist_ok=True)
             report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -217,8 +225,21 @@ def main(argv: list[str] | None = None) -> int:
                 for field, line in sources.items():
                     print(f"{field}: {line}")
                 return 0
+            merge_requested = (
+                args.offset is not None
+                or args.auto_stitch
+                or args.prefer_second_from_y is not None
+                or args.clear_uncovered
+                or args.crop_bottom != 0
+            )
             merge_options = None
-            if args.offset is not None or args.auto_stitch:
+            if merge_requested:
+                if len(args.images) != 2:
+                    raise ValueError("Merge options require exactly two input images")
+                if args.offset is None and not args.auto_stitch:
+                    raise ValueError("Merge tuning options require --offset X,Y or --auto-stitch")
+                if args.clear_uncovered and args.prefer_second_from_y is None:
+                    raise ValueError("--clear-uncovered requires --prefer-second-from-y")
                 merge_options = {
                     "offset": args.offset,
                     "prefer_second_from_y": args.prefer_second_from_y,

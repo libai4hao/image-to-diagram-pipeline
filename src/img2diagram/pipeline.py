@@ -7,15 +7,25 @@ modules unless they are developing a custom renderer.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
+import os
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .extract import ExtractBusy, ExtractTimeout, extract_graph
+from .extract import (
+    DEFAULT_OPENAI_BASE_URL,
+    MAX_IMAGES,
+    MAX_TOTAL_PIXELS,
+    ExtractBusy,
+    ExtractTimeout,
+    _preflight_image,
+    extract_graph,
+)
 from .layout import LayoutOptions, layout
 from .layout.measure import TextMeasurer
 from .merge import merge_pair
@@ -420,21 +430,38 @@ class DiagramPipeline:
         extract_warnings: list[str] = []
         graph = None
         key = None
+        cache_hit = False
         if self.cache is not None:
             from .cache import cache_key
             from .extract import SYSTEM_PROMPT
 
+            if len(paths) > MAX_IMAGES:
+                raise InputError(f"At most {MAX_IMAGES} images per request are supported")
+            try:
+                total_pixels = sum(_preflight_image(path) for path in paths)
+                if total_pixels > MAX_TOTAL_PIXELS:
+                    raise InputError(f"Combined input exceeds the {MAX_TOTAL_PIXELS} pixel budget")
+                image_bytes = [path.read_bytes() for path in paths]
+            except (OSError, ValueError) as exc:
+                raise InputError(str(exc)) from exc
+            base_url = (
+                self.config.base_url or os.getenv("OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL
+            ).rstrip("/")
+            model = self.config.model or os.getenv("OPENAI_MODEL")
             key = cache_key(
-                [p.read_bytes() for p in paths],
-                kind=kind, title=title, model=self.config.model,
+                image_bytes,
+                kind=kind, title=title, model=model,
+                direction=direction, matrix_type=matrix_type, base_url=base_url,
                 prompt_hash=hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest(),
             )
             if not force_refresh:
                 graph = self.cache.get(key)
+                cache_hit = graph is not None
                 if graph is None:
                     # A burst of identical requests must pay for one extraction only.
                     with self._singleflight.key(key):
                         graph = self.cache.get(key)
+                        cache_hit = graph is not None
                         if graph is None:
                             graph, hints = self._extract_one(
                                 paths, title=title, kind=kind,
@@ -450,6 +477,12 @@ class DiagramPipeline:
             if self.cache is not None and key is not None:
                 # force_refresh still refreshes the stored entry.
                 self.cache.put(key, graph)
+        if cache_hit:
+            graph = copy.deepcopy(graph)
+            graph, hints = reconcile(
+                graph, title=title, kind=kind, direction=direction, matrix_type=matrix_type
+            )
+            extract_warnings.extend(hints)
         result = self.render(graph, formats=selected_formats, output_dir=output_root, basename=basename)
         result.warnings = extract_warnings + result.warnings
         result.merged_image = merged_image

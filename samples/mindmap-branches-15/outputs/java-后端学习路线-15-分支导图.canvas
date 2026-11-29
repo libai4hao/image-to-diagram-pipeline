@@ -174,9 +174,9 @@
     {
       "id": "edge-238a6b513c98",
       "fromNode": "node-ac8b254bb630",
-      "fromSide": "left",
+      "fromSide": "right",
       "toNode": "node-ffcf210be43a",
-      "toSide": "right",
+      "toSide": "left",
       "toEnd": "arrow",
       "color": "5"
     },
@@ -192,9 +192,9 @@
     {
       "id": "edge-c33abe38a14e",
       "fromNode": "node-ac8b254bb630",
-      "fromSide": "left",
+      "fromSide": "right",
       "toNode": "node-b9af6d0f129f",
-      "toSide": "right",
+      "toSide": "left",
       "toEnd": "arrow",
       "color": "5"
     },
@@ -210,9 +210,9 @@
     {
       "id": "edge-09e03bf2b42a",
       "fromNode": "node-ac8b254bb630",
-      "fromSide": "left",
+      "fromSide": "right",
       "toNode": "node-110c289c2e0a",
-      "toSide": "right",
+      "toSide": "left",
       "toEnd": "arrow",
       "color": "3"
     },
@@ -228,18 +228,18 @@
     {
       "id": "edge-8c2866cd2d98",
       "fromNode": "node-ac8b254bb630",
-      "fromSide": "left",
+      "fromSide": "right",
       "toNode": "node-43caad78a94c",
-      "toSide": "right",
+      "toSide": "left",
       "toEnd": "arrow",
       "color": "2"
     },
     {
       "id": "edge-74a187a62a6a",
       "fromNode": "node-ac8b254bb630",
-      "fromSide": "right",
+      "fromSide": "left",
       "toNode": "node-72be66d5e97e",
-      "toSide": "left",
+      "toSide": "right",
       "toEnd": "arrow",
       "color": "1"
     },
@@ -255,9 +255,9 @@
     {
       "id": "edge-a84515c74092",
       "fromNode": "node-ac8b254bb630",
-      "fromSide": "right",
+      "fromSide": "left",
       "toNode": "node-d2ad632b97f7",
-      "toSide": "left",
+      "toSide": "right",
       "toEnd": "arrow",
       "color": "5"
     },
@@ -273,9 +273,9 @@
     {
       "id": "edge-966671879479",
       "fromNode": "node-ac8b254bb630",
-      "fromSide": "right",
+      "fromSide": "left",
       "toNode": "node-d30775bb4472",
-      "toSide": "left",
+      "toSide": "right",
       "toEnd": "arrow",
       "color": "5"
     },
@@ -291,9 +291,9 @@
     {
       "id": "edge-996188ef991c",
       "fromNode": "node-ac8b254bb630",
-      "fromSide": "right",
+      "fromSide": "left",
       "toNode": "node-ac8617757914",
-      "toSide": "left",
+      "toSide": "right",
       "toEnd": "arrow",
       "color": "5"
     }

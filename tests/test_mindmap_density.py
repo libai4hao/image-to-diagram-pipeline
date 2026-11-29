@@ -1,6 +1,7 @@
 """M4: mindmap balanced/tree density and Mermaid description degradation."""
 
 from img2diagram import LayoutOptions, layout
+from img2diagram.layout.compass import plan_compass
 from img2diagram.pipeline import render_graph
 from img2diagram.render_canvas import render_canvas
 from img2diagram.render_mermaid import render_mermaid
@@ -31,6 +32,42 @@ def test_many_branches_use_balanced_without_collision():
         plan = layout(_mindmap(count))
         assert plan.strategy == ("compass" if count <= 9 else "balanced")
         _no_overlap(plan)
+
+
+def test_compass_branch_grows_to_fit_long_text():
+    graph = _mindmap(1, depth=0)
+    graph["nodes"][1]["description"] = "长" * 1000
+    plan = layout(graph)
+    assert plan.strategy == "compass"
+    assert plan.boxes["b0"].h > 360
+    _no_overlap(plan)
+
+
+def test_compass_strict_mode_warns_instead_of_growing():
+    graph = _mindmap(1, depth=0)
+    graph["nodes"][1]["description"] = "长" * 1000
+    plan = layout(graph, LayoutOptions(fit="strict"))
+    assert plan.boxes["b0"].h == 360
+    assert any("strict" in warning for warning in plan.warnings)
+
+
+def test_compass_fallback_keeps_balanced_edges_in_branch_order():
+    graph = _mindmap(4, depth=0)
+    for node in graph["nodes"][1:]:
+        node.update({"x": 0, "y": 0, "width": 100, "height": 100})
+    heights = [200, 100, 100, 100]
+
+    class FixedMeasurer:
+        def card_size(self, label, description, *, width):
+            return width, heights[int(label[-1])]
+
+    plan = plan_compass(graph, measurer=FixedMeasurer())
+
+    assert plan.strategy == "balanced"
+    assert [edge.index for edge in plan.edges] == [0, 1, 2, 3]
+    canvas = render_canvas(graph, plan)
+    assert [edge["fromSide"] for edge in canvas["edges"]] == ["left", "right", "right", "left"]
+    assert [edge["toSide"] for edge in canvas["edges"]] == ["right", "left", "left", "right"]
 
 
 def test_compass_presets_follow_explicit_root():

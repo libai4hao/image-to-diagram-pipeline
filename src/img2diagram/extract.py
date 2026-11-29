@@ -5,13 +5,16 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 import mimetypes
 import os
 import re
 import threading
+import time
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from PIL import Image, UnidentifiedImageError
 
@@ -55,13 +58,29 @@ class ExtractBusy(ExtractError):
 
 # Per-process cap on simultaneous paid upstream calls. With N workers the total
 # concurrency is N * IMG2DIAGRAM_MAX_CONCURRENCY; put nginx limit_req in front.
-_MAX_CONCURRENCY = max(1, int(os.getenv("IMG2DIAGRAM_MAX_CONCURRENCY", "2")))
+def _env_int(name: str, default: int, minimum: int) -> int:
+    try:
+        return max(minimum, int(os.getenv(name, str(default))))
+    except ValueError:
+        return default
+
+
+def _env_nonnegative_float(name: str, default: float) -> float:
+    try:
+        value = float(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+    return value if math.isfinite(value) and value >= 0 else default
+
+
+_MAX_CONCURRENCY = _env_int("IMG2DIAGRAM_MAX_CONCURRENCY", 2, 1)
 _UPSTREAM_SEM = threading.BoundedSemaphore(_MAX_CONCURRENCY)
-_QUEUE_TIMEOUT = float(os.getenv("IMG2DIAGRAM_QUEUE_TIMEOUT", "30"))
+_QUEUE_TIMEOUT = _env_nonnegative_float("IMG2DIAGRAM_QUEUE_TIMEOUT", 30)
 MAX_IMAGES = 4
 MAX_TOTAL_PIXELS = 40_000_000
 MAX_EDGE = 2048
 MAX_TOKENS = 8192
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
 class _InvalidGraphJSON(ExtractError):
@@ -89,12 +108,7 @@ def _strip_json_fence(text: str) -> str:
     return value
 
 
-def _image_data_url(path: Path) -> tuple[str, int]:
-    """Return (data URL, pixel count), downscaling oversized rasters first.
-
-    Shrinking the long edge to MAX_EDGE before upload directly cuts the vision
-    model's input cost; the pixel budget guards against decompression bombs.
-    """
+def _preflight_image(path: Path) -> int:
     if not path.is_file():
         raise FileNotFoundError(f"Input image does not exist: {path}")
     size = path.stat().st_size
@@ -104,14 +118,30 @@ def _image_data_url(path: Path) -> tuple[str, int]:
         raise ValueError(f"Input image exceeds the 50 MiB per-file limit: {path}")
     try:
         with Image.open(path) as image:
+            pixels = image.width * image.height
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise ValueError(f"Input is not a supported readable raster image: {path}") from exc
+    if pixels > MAX_TOTAL_PIXELS:
+        raise ValueError(f"Input image exceeds the {MAX_TOTAL_PIXELS} pixel budget: {path}")
+    return pixels
+
+
+def _image_data_url(path: Path, *, expected_pixels: int | None = None) -> tuple[str, int]:
+    """Return (data URL, pixel count), downscaling oversized rasters first.
+
+    Shrinking the long edge to MAX_EDGE before upload directly cuts the vision
+    model's input cost; the pixel budget guards against decompression bombs.
+    """
+    pixels = _preflight_image(path)
+    if expected_pixels is not None and pixels != expected_pixels:
+        raise ValueError(f"Input image changed while preparing the request: {path}")
+    try:
+        with Image.open(path) as image:
             image_format = image.format
             image.verify()
-    except (UnidentifiedImageError, OSError) as exc:
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
         raise ValueError(f"Input is not a supported readable raster image: {path}") from exc
     with Image.open(path) as image:
-        pixels = image.width * image.height
-        if pixels > MAX_TOTAL_PIXELS:
-            raise ValueError(f"Input image exceeds the {MAX_TOTAL_PIXELS} pixel budget: {path}")
         if max(image.width, image.height) > MAX_EDGE:
             image.thumbnail((MAX_EDGE, MAX_EDGE))
             buffer = io.BytesIO()
@@ -125,6 +155,38 @@ def _image_data_url(path: Path) -> tuple[str, int]:
     return f"data:{mime};base64,{encoded}", pixels
 
 
+def _safe_endpoint(url: str) -> str:
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        port = f":{parsed.port}" if parsed.port else ""
+        return urlunsplit((parsed.scheme, f"{host}{port}", parsed.path, "", ""))
+    except ValueError:
+        return "<invalid-endpoint>"
+
+
+def _read_response_text(response: Any, *, deadline: float, endpoint: str) -> str:
+    chunks: list[bytes] = []
+    total = 0
+    iterator = response.iter_content(chunk_size=64 * 1024) if hasattr(response, "iter_content") else (
+        getattr(response, "content", getattr(response, "text", "")),
+    )
+    if isinstance(iterator, (str, bytes)):
+        iterator = (iterator,)
+    for chunk in iterator:
+        if time.monotonic() > deadline:
+            raise ExtractTimeout(f"Vision endpoint timed out at {endpoint}")
+        raw = chunk.encode("utf-8") if isinstance(chunk, str) else bytes(chunk)
+        total += len(raw)
+        if total > MAX_RESPONSE_BYTES:
+            raise ExtractError(f"Vision endpoint response exceeds the {MAX_RESPONSE_BYTES} byte limit")
+        chunks.append(raw)
+    encoding = getattr(response, "encoding", None) or "utf-8"
+    return b"".join(chunks).decode(encoding, errors="replace")
+
+
 def _request_text(
     url: str,
     headers: dict[str, str],
@@ -132,37 +194,41 @@ def _request_text(
     *,
     timeout: float,
     verify_tls: bool,
+    deadline: float,
 ) -> str:
     """POST once and return the assistant message text, with actionable errors."""
+    endpoint = _safe_endpoint(url)
+    if time.monotonic() >= deadline:
+        raise ExtractTimeout(f"Vision endpoint timed out after {timeout:g}s: {endpoint}")
+    response = None
     try:
-        response = requests.post(url, headers=headers, json=body, timeout=timeout, verify=verify_tls)
-    except requests.Timeout as exc:
-        raise ExtractTimeout(f"Vision endpoint timed out after {timeout:g}s: {url}") from exc
-    except requests.RequestException as exc:
-        raise ExtractError(f"Vision endpoint is unreachable ({url}): {exc}") from exc
-
-    try:
+        response = requests.post(
+            url, headers=headers, json=body, timeout=timeout, verify=verify_tls, stream=True
+        )
         response.raise_for_status()
+        streamed = hasattr(response, "iter_content")
+        text = _read_response_text(response, deadline=deadline, endpoint=endpoint) if streamed else ""
+    except requests.Timeout as exc:
+        raise ExtractTimeout(f"Vision endpoint timed out after {timeout:g}s: {endpoint}") from exc
     except requests.HTTPError as exc:
         status = getattr(response, "status_code", "unknown")
-        detail = _truncate(getattr(response, "text", "") or "")
+        raise ExtractError(f"Vision endpoint rejected the request (HTTP {status}) at {endpoint}") from exc
+    except requests.RequestException as exc:
         raise ExtractError(
-            f"Vision endpoint rejected the request (HTTP {status}) at {url}: {detail}"
+            f"Vision endpoint is unreachable at {endpoint} ({type(exc).__name__})"
         ) from exc
+    finally:
+        if response is not None and hasattr(response, "close"):
+            response.close()
 
-    payload: Any = None
     try:
-        payload = response.json()
-        text = payload["choices"][0]["message"]["content"]
+        payload: Any = json.loads(text) if streamed or not hasattr(response, "json") else response.json()
+        content = payload["choices"][0]["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError) as exc:
-        raise ExtractError(
-            f"Vision endpoint returned an unexpected payload at {url}: {_truncate(payload)}"
-        ) from exc
-    if not isinstance(text, str):
-        raise ExtractError(
-            f"Vision endpoint returned non-text content at {url}: {_truncate(text)}"
-        )
-    return text
+        raise ExtractError(f"Vision endpoint returned an unexpected payload at {endpoint}") from exc
+    if not isinstance(content, str):
+        raise ExtractError(f"Vision endpoint returned non-text content at {endpoint}")
+    return content
 
 
 def _decode_graph(text: str) -> dict[str, Any]:
@@ -201,6 +267,8 @@ def extract_graph(
     model = model or os.getenv("OPENAI_MODEL")
     if not model:
         raise RuntimeError("Set OPENAI_MODEL before running image extraction")
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be a positive finite number")
 
     paths = [Path(p) for p in images]
     if not paths:
@@ -264,13 +332,13 @@ def extract_graph(
         + json.dumps(schema, ensure_ascii=False, indent=2)
     )
     content: list[dict[str, Any]] = [{"type": "text", "text": instruction}]
-    total_pixels = 0
-    for path in paths:
-        data_url, pixels = _image_data_url(path)
-        total_pixels += pixels
-        content.append({"type": "image_url", "image_url": {"url": data_url}})
+    prepared = [(path, _preflight_image(path)) for path in paths]
+    total_pixels = sum(pixels for _, pixels in prepared)
     if total_pixels > MAX_TOTAL_PIXELS:
         raise ValueError(f"Combined input exceeds the {MAX_TOTAL_PIXELS} pixel budget")
+    for path, pixels in prepared:
+        data_url, _ = _image_data_url(path, expected_pixels=pixels)
+        content.append({"type": "image_url", "image_url": {"url": data_url}})
 
     if requests is None:
         raise RuntimeError(
@@ -309,13 +377,20 @@ def extract_graph(
             f"Upstream concurrency limit ({_MAX_CONCURRENCY}) reached; retry shortly"
         )
     try:
-        text = _request_text(url, headers, body(retry=False), timeout=timeout, verify_tls=verify_tls)
+        deadline = time.monotonic() + timeout
+        text = _request_text(
+            url, headers, body(retry=False), timeout=timeout,
+            verify_tls=verify_tls, deadline=deadline,
+        )
         try:
             graph = _decode_graph(text)
         except _InvalidGraphJSON:
             # Some endpoints still ignore response_format and wrap JSON in fences or
             # prose. One stricter retry is cheaper than failing an already-paid call.
-            text = _request_text(url, headers, body(retry=True), timeout=timeout, verify_tls=verify_tls)
+            text = _request_text(
+                url, headers, body(retry=True), timeout=timeout,
+                verify_tls=verify_tls, deadline=deadline,
+            )
             try:
                 graph = _decode_graph(text)
             except _InvalidGraphJSON as exc:

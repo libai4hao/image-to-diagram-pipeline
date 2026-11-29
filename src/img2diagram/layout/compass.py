@@ -88,21 +88,42 @@ def _compass(
     children: dict[str, list[dict[str, Any]]],
     root_box: Box,
     branches: list[dict[str, Any]],
+    options: LayoutOptions,
+    measurer: TextMeasurer,
 ) -> DiagramLayout:
     boxes: dict[str, Box] = {graph["root"]: root_box}
     plans: list[EdgePlan] = []
+    warnings: list[str] = []
     for index, branch in enumerate(branches):
         dx, dy, w, h, side = _preset(index, len(branches))
+        width = int_field(branch, "width", w)
+        height = int_field(branch, "height", h)
+        needed = measurer.card_size(
+            branch["label"], "\n".join(_subtree_lines(branch, children)), width=width
+        )[1]
+        if options.fit == "grow":
+            height = max(height, needed)
+        elif needed > height:
+            warnings.append(f"分支 {branch['id']} 的文本可能超出 strict 固定高度")
         boxes[branch["id"]] = Box(
             int_field(branch, "x", root_box.x + dx),
             int_field(branch, "y", root_box.y + dy),
-            int_field(branch, "width", w),
-            int_field(branch, "height", h),
+            width,
+            height,
         )
         plans.append(EdgePlan(index, side, _OPPOSITE[side]))
     return DiagramLayout(
         kind="mindmap", strategy="compass", boxes=boxes, edges=plans,
-        bounds=bounding_box(boxes),
+        bounds=bounding_box(boxes), warnings=warnings,
+    )
+
+
+def _has_overlap(boxes: dict[str, Box]) -> bool:
+    items = list(boxes.values())
+    return any(
+        left.overlaps(right)
+        for index, left in enumerate(items)
+        for right in items[index + 1:]
     )
 
 
@@ -152,6 +173,7 @@ def _balanced(
         )
         plans.append(EdgePlan(index, "right", "left"))
         cursor += h + gutter
+    plans.sort(key=lambda plan: plan.index)
     return DiagramLayout(
         kind="mindmap", strategy="balanced", boxes=boxes, edges=plans,
         bounds=bounding_box(boxes),
@@ -233,5 +255,8 @@ def plan_compass(
     if options.density in {"node", "hybrid"}:
         return _tree(graph, children, root_box, options, measurer)
     if len(branches) <= len(_PRESETS):
-        return _compass(graph, children, root_box, branches)
+        plan = _compass(graph, children, root_box, branches, options, measurer)
+        if options.fit == "grow" and _has_overlap(plan.boxes):
+            return _balanced(graph, children, root_box, branches, options, measurer)
+        return plan
     return _balanced(graph, children, root_box, branches, options, measurer)

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import os
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -10,6 +12,25 @@ from typing import Any
 from PIL import Image, ImageOps
 
 RATIO_TEST = 0.72
+MAX_INPUT_BYTES = 50 * 1024 * 1024
+MAX_INPUT_PIXELS = 40_000_000
+MAX_CANVAS_PIXELS = 80_000_000
+
+
+def _preflight_image(path: Path) -> None:
+    if not path.is_file():
+        raise FileNotFoundError(f"Input image does not exist: {path}")
+    if path.stat().st_size == 0:
+        raise ValueError(f"Input image is empty: {path}")
+    if path.stat().st_size > MAX_INPUT_BYTES:
+        raise ValueError(f"Input image exceeds the {MAX_INPUT_BYTES} byte limit: {path}")
+    try:
+        with Image.open(path) as image:
+            pixels = image.width * image.height
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise ValueError(f"Input is not a supported readable raster image: {path}") from exc
+    if pixels > MAX_INPUT_PIXELS:
+        raise ValueError(f"Input image exceeds the {MAX_INPUT_PIXELS} pixel budget: {path}")
 
 
 def _load_flattened(path: Path) -> Image.Image:
@@ -19,6 +40,7 @@ def _load_flattened(path: Path) -> Image.Image:
     released. Converting RGBA straight to RGB would paint transparent pixels
     black, so transparent areas are composited onto white instead.
     """
+    _preflight_image(path)
     with Image.open(path) as source:
         image = ImageOps.exif_transpose(source)
         if image.mode == "RGB":
@@ -61,6 +83,8 @@ def estimate_translation(image_a: Path, image_b: Path) -> tuple[int, int]:
             "pip install -e .[auto-stitch], or provide --offset X,Y."
         ) from exc
 
+    _preflight_image(image_a)
+    _preflight_image(image_b)
     a = cv2.imread(str(image_a), cv2.IMREAD_GRAYSCALE)
     b = cv2.imread(str(image_b), cv2.IMREAD_GRAYSCALE)
     if a is None or b is None:
@@ -121,16 +145,28 @@ def merge_pair(
     lower capture is unobstructed while the first capture has subtitles/UI.
     """
     image_a, image_b, output = Path(image_a), Path(image_b), Path(output)
+    _preflight_image(image_a)
+    _preflight_image(image_b)
+    for source in (image_a, image_b):
+        if output.resolve() == source.resolve() or (
+            output.exists() and os.path.samefile(output, source)
+        ):
+            raise ValueError("Merge output must not overwrite an input image")
     if offset is None:
         offset = estimate_translation(image_a, image_b)
     dx, dy = offset
+    if not isinstance(dx, int) or isinstance(dx, bool) or not isinstance(dy, int) or isinstance(dy, bool):
+        raise TypeError("offset must contain two integers")
     a = _load_flattened(image_a)
     b = _load_flattened(image_b)
     min_x, min_y = min(0, dx), min(0, dy)
     max_x, max_y = max(a.width, dx + b.width), max(a.height, dy + b.height)
+    canvas_width, canvas_height = max_x - min_x, max_y - min_y
+    if canvas_width <= 0 or canvas_height <= 0 or canvas_width * canvas_height > MAX_CANVAS_PIXELS:
+        raise ValueError(f"Merged canvas exceeds the {MAX_CANVAS_PIXELS} pixel budget")
     # Avoid a one-pixel frame/cursor at (0, 0); sample just inside the image.
     bg = background or a.getpixel((min(10, a.width - 1), min(10, a.height - 1)))
-    canvas = Image.new("RGB", (max_x - min_x, max_y - min_y), bg)
+    canvas = Image.new("RGB", (canvas_width, canvas_height), bg)
     origin_a = (-min_x, -min_y)
     origin_b = (dx - min_x, dy - min_y)
     canvas.paste(a, origin_a)
@@ -158,5 +194,12 @@ def merge_pair(
     if crop_bottom:
         canvas = canvas.crop((0, 0, canvas.width, canvas.height - crop_bottom))
     output.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(output, format="PNG", optimize=True)
+    fd, temporary = tempfile.mkstemp(dir=output.parent, suffix=".png")
+    os.close(fd)
+    try:
+        canvas.save(temporary, format="PNG", optimize=True)
+        os.replace(temporary, output)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
     return dx, dy

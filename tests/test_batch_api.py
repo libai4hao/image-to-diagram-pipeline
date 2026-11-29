@@ -1,10 +1,13 @@
 import json
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from img2diagram import cli
 from img2diagram.api import create_app
-from img2diagram.batch import run_manifest
+from img2diagram.batch import BatchError, run_manifest
+from img2diagram.cli import main
 from img2diagram.pipeline import DiagramPipeline
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,11 +32,179 @@ def test_batch_manifest_renders_existing_graphs(tmp_path):
         ],
     }
     manifest_path = tmp_path / "manifest.json"
+    for sample in ("spring-mvc", "swot-flat-management"):
+        source = ROOT / "samples" / sample / "graph.json"
+        (tmp_path / f"{sample}.json").write_bytes(source.read_bytes())
+    manifest["jobs"][0]["graph"] = "spring-mvc.json"
+    manifest["jobs"][0]["output_dir"] = "mvc"
+    manifest["jobs"][1]["graph"] = "swot-flat-management.json"
+    manifest["jobs"][1]["output_dir"] = "swot"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     result = run_manifest(manifest_path)
     assert (result["total"], result["succeeded"], result["failed"]) == (2, 2, 0)
     assert (tmp_path / "mvc" / "spring-mvc执行流程.canvas").exists()
     assert (tmp_path / "swot" / "扁平化管理swot分析.canvas").exists()
+
+
+def test_batch_manifest_rejects_paths_outside_allowed_root(tmp_path):
+    inside = tmp_path / "inside"
+    inside.mkdir()
+    sample = ROOT / "samples/spring-mvc/graph.json"
+    outside = tmp_path / "outside.json"
+    outside.write_bytes(sample.read_bytes())
+    manifest = inside / "manifest.json"
+    manifest.write_text(
+        json.dumps({"manifest_version": 1, "jobs": [
+            {"id": "escape", "graph": "../outside.json", "output_dir": "out"}
+        ]}),
+        encoding="utf-8",
+    )
+
+    report = run_manifest(manifest, allowed_root=inside)
+
+    assert report["failed"] == 1
+    assert "escapes allowed root" in report["results"][0]["error"]
+    assert not (inside / "out").exists()
+
+
+def test_batch_python_api_preserves_legacy_trusted_manifest_default(tmp_path):
+    inside = tmp_path / "inside"
+    inside.mkdir()
+    sample = ROOT / "samples/spring-mvc/graph.json"
+    outside = tmp_path / "outside.json"
+    outside.write_bytes(sample.read_bytes())
+    manifest = inside / "manifest.json"
+    manifest.write_text(
+        json.dumps({"manifest_version": 1, "jobs": [
+            {"id": "legacy", "graph": "../outside.json", "output_dir": "out"}
+        ]}),
+        encoding="utf-8",
+    )
+
+    report = run_manifest(manifest)
+
+    assert (report["total"], report["succeeded"], report["failed"]) == (1, 1, 0)
+    assert (inside / "out" / "graph.json").exists()
+
+
+def test_batch_manifest_size_limit_uses_bounded_read(tmp_path, monkeypatch):
+    from img2diagram import batch
+
+    monkeypatch.setattr(batch, "MAX_MANIFEST_BYTES", 16)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(" " * 17, encoding="utf-8")
+
+    def fail_unbounded_read(self):
+        raise AssertionError("manifest must not be read without a byte limit")
+
+    monkeypatch.setattr(Path, "read_bytes", fail_unbounded_read)
+    with pytest.raises(BatchError, match="byte limit"):
+        run_manifest(manifest)
+
+
+def test_batch_manifest_can_use_an_explicit_trusted_root(tmp_path):
+    inside = tmp_path / "manifests"
+    inside.mkdir()
+    sample = ROOT / "samples/spring-mvc/graph.json"
+    local_sample = tmp_path / "sample.json"
+    local_sample.write_bytes(sample.read_bytes())
+    manifest = inside / "manifest.json"
+    manifest.write_text(
+        json.dumps({"manifest_version": 1, "jobs": [
+            {"id": "trusted", "graph": "../sample.json", "output_dir": "../out"}
+        ]}),
+        encoding="utf-8",
+    )
+
+    report = run_manifest(manifest, allowed_root=tmp_path)
+
+    assert (report["total"], report["succeeded"], report["failed"]) == (1, 1, 0)
+    assert (tmp_path / "out" / "graph.json").exists()
+
+
+def test_http_body_limit_rejects_before_endpoint_parsing(monkeypatch):
+    from img2diagram import api
+
+    monkeypatch.setattr(api, "MAX_RENDER_BODY_BYTES", 128)
+    client = TestClient(create_app())
+    response = client.post(
+        "/v1/diagrams/render",
+        json={"graph": {"title": "x" * 1000}, "formats": ["mermaid"]},
+    )
+    assert response.status_code == 413
+    assert response.json()["detail"] == "Request body too large"
+
+
+def test_http_auth_runs_before_body_limit(monkeypatch):
+    from img2diagram import api
+
+    monkeypatch.setattr(api, "MAX_RENDER_BODY_BYTES", 1)
+    client = TestClient(create_app(service_token="integration-test-token"))
+    response = client.post("/v1/diagrams/render", content=b"{}")
+    assert response.status_code == 401
+
+
+def test_batch_cli_accepts_explicit_trusted_root(tmp_path):
+    inside = tmp_path / "manifests"
+    inside.mkdir()
+    sample = ROOT / "samples/spring-mvc/graph.json"
+    local_sample = tmp_path / "sample.json"
+    local_sample.write_bytes(sample.read_bytes())
+    manifest = inside / "manifest.json"
+    manifest.write_text(
+        json.dumps({"manifest_version": 1, "jobs": [
+            {"id": "trusted", "graph": "../sample.json", "output_dir": "../out"}
+        ]}),
+        encoding="utf-8",
+    )
+
+    assert main(["batch", str(manifest), "--root", str(tmp_path)]) == 0
+    assert (tmp_path / "out" / "graph.json").exists()
+
+
+def test_batch_cli_defaults_to_manifest_directory_boundary(tmp_path):
+    inside = tmp_path / "manifests"
+    inside.mkdir()
+    sample = ROOT / "samples/spring-mvc/graph.json"
+    local_sample = tmp_path / "sample.json"
+    local_sample.write_bytes(sample.read_bytes())
+    manifest = inside / "manifest.json"
+    manifest.write_text(
+        json.dumps({"manifest_version": 1, "jobs": [
+            {"id": "escape", "graph": "../sample.json", "output_dir": "../out"}
+        ]}),
+        encoding="utf-8",
+    )
+
+    assert main(["batch", str(manifest)]) == 2
+    assert not (tmp_path / "out").exists()
+
+
+def test_batch_cli_default_root_uses_resolved_manifest_directory(tmp_path, monkeypatch):
+    link_dir = tmp_path / "links"
+    real_dir = tmp_path / "real"
+    link_dir.mkdir()
+    real_dir.mkdir()
+    manifest = link_dir / "manifest.json"
+    resolved_manifest = real_dir / "manifest.json"
+    original_resolve = Path.resolve
+
+    def resolve(path):
+        if path == manifest:
+            return resolved_manifest
+        return original_resolve(path)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    captured = {}
+
+    def fake_run_manifest(manifest_path, *, continue_on_error, allowed_root):
+        captured["root"] = allowed_root
+        return {"total": 0, "succeeded": 0, "failed": 0, "skipped": 0, "results": []}
+
+    monkeypatch.setattr(cli, "run_manifest", fake_run_manifest)
+
+    assert main(["batch", str(manifest)]) == 0
+    assert captured["root"] == real_dir
 
 
 def test_http_render_endpoint_for_cross_language_callers():

@@ -2,13 +2,14 @@
 
 import base64
 import io
+import os
 
 import pytest
 from PIL import Image
 
 from img2diagram import DiagramPipeline, PipelineConfig, RenderingError
 from img2diagram import extract as ex
-from img2diagram.cache import DirCache, cache_key
+from img2diagram.cache import DirCache, SingleFlight, cache_key
 from img2diagram.config import resolve
 from img2diagram.pipeline import reconcile
 from img2diagram.registry import DEFAULT_REGISTRY, RendererRegistrationError
@@ -102,6 +103,111 @@ def test_dir_cache_roundtrip_and_prompt_hash_in_key(tmp_path):
     assert other != key
 
 
+def test_cache_key_frames_images_and_includes_request_constraints():
+    common = {"kind": "process", "title": None, "model": "m", "prompt_hash": "p"}
+    assert cache_key([b"ab", b"c"], **common) != cache_key([b"a", b"bc"], **common)
+    base = cache_key([b"img"], **common)
+    assert cache_key([b"img"], **common, direction="LR") != base
+    assert cache_key([b"img"], **common, matrix_type="swot") != base
+    assert cache_key([b"img"], **common, base_url="http://localhost:11434/v1") != base
+
+
+def test_pipeline_cache_separates_direction_constraints(tmp_path, monkeypatch):
+    image = _png(tmp_path / "in.png")
+    cache = DirCache(tmp_path / "cache")
+    calls = []
+
+    def fake_extract(paths, **kwargs):
+        calls.append(1)
+        return {"schema_version": "1.0", "title": "t", "kind": "process", "direction": "TB",
+                "nodes": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+                "edges": [{"from": "a", "to": "b"}]}
+
+    monkeypatch.setattr("img2diagram.pipeline.extract_graph", fake_extract)
+    pipe = DiagramPipeline(PipelineConfig(model="m"), cache=cache)
+    first = pipe.run([image], direction="LR", output_dir=tmp_path / "out")
+    second = pipe.run([image], direction="RL", output_dir=tmp_path / "out")
+
+    assert len(calls) == 2
+    assert first.graph["direction"] == "LR"
+    assert second.graph["direction"] == "RL"
+
+
+def test_pipeline_cache_uses_effective_environment_endpoint_and_model(tmp_path, monkeypatch):
+    image = _png(tmp_path / "in.png")
+    cache = DirCache(tmp_path / "cache")
+    calls = []
+
+    def fake_extract(paths, **kwargs):
+        calls.append((
+            kwargs["base_url"] or os.getenv("OPENAI_BASE_URL"),
+            kwargs["model"] or os.getenv("OPENAI_MODEL"),
+        ))
+        return {"schema_version": "1.0", "title": "t", "kind": "graph",
+                "nodes": [{"id": "a", "label": "A"}], "edges": []}
+
+    monkeypatch.setattr("img2diagram.pipeline.extract_graph", fake_extract)
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("OPENAI_MODEL", "model-a")
+    pipe = DiagramPipeline(cache=cache)
+    pipe.run([image], output_dir=tmp_path / "out")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:1234/v1")
+    monkeypatch.setenv("OPENAI_MODEL", "model-b")
+    pipe.run([image], output_dir=tmp_path / "out")
+
+    assert calls == [
+        ("http://localhost:11434/v1", "model-a"),
+        ("http://localhost:1234/v1", "model-b"),
+    ]
+
+
+def test_cache_hit_is_reconciled_without_mutating_cached_graph(tmp_path):
+    image = _png(tmp_path / "in.png")
+    cached = {"schema_version": "1.0", "title": "old", "kind": "process", "direction": "TB",
+              "nodes": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+              "edges": [{"from": "a", "to": "b"}]}
+
+    class StubCache:
+        def get(self, key):
+            return cached
+
+        def put(self, key, graph):
+            raise AssertionError("cache hit must not be rewritten")
+
+    result = DiagramPipeline(cache=StubCache()).run(
+        [image], title="requested", direction="RL", output_dir=tmp_path / "out"
+    )
+
+    assert result.graph["title"] == "requested"
+    assert result.graph["direction"] == "RL"
+    assert cached["title"] == "old" and cached["direction"] == "TB"
+
+
+def test_cache_hit_still_enforces_matrix_type(tmp_path):
+    image = _png(tmp_path / "in.png")
+    cached = {
+        "schema_version": "1.0", "title": "matrix", "kind": "matrix", "matrix_type": "generic",
+        "quadrants": [
+            {"id": f"q{index}", "label": f"Q{index}", "position": position, "items": []}
+            for index, position in enumerate(
+                ("top-left", "top-right", "bottom-left", "bottom-right"), 1
+            )
+        ],
+    }
+
+    class StubCache:
+        def get(self, key):
+            return cached
+
+        def put(self, key, graph):
+            raise AssertionError("cache hit must not be rewritten")
+
+    with pytest.raises(RenderingError, match="matrix_type"):
+        DiagramPipeline(cache=StubCache()).run(
+            [image], kind="matrix", matrix_type="swot", output_dir=tmp_path / "out"
+        )
+
+
 def test_pipeline_run_uses_cache_and_force_refresh(tmp_path, monkeypatch):
     image = _png(tmp_path / "in.png")
     cache = DirCache(tmp_path / "cache")
@@ -171,6 +277,15 @@ def test_force_refresh_replaces_cache_entry(tmp_path, monkeypatch):
     result = pipe.run([image], output_dir=tmp_path / "out")
     assert len(calls) == 2
     assert result.graph["title"] == "t2"
+
+
+def test_single_flight_never_evicts_an_active_lock():
+    flights = SingleFlight(max_entries=1)
+    with flights.key("active"):
+        active = flights._locks["active"]
+        with flights.key("other"):
+            assert flights._locks["active"] is active
+    assert len(flights._locks) <= 1
 
 
 def test_single_flight_collapses_concurrent_identical_runs(tmp_path, monkeypatch):

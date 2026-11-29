@@ -31,22 +31,32 @@ def cache_key(
     model: str | None,
     prompt_hash: str,
     schema_version: str = "1.0",
+    direction: str | None = None,
+    matrix_type: str | None = None,
+    base_url: str | None = None,
 ) -> str:
     params = json.dumps(
         {
+            "version": 2,
             "kind": kind,
             "title": title,
             "model": model,
             "schema_version": schema_version,
             "prompt": prompt_hash,
+            "direction": direction,
+            "matrix_type": matrix_type,
+            "base_url": base_url,
         },
         sort_keys=True,
         ensure_ascii=False,
-    )
+    ).encode("utf-8")
     digest = hashlib.sha256()
+    digest.update(len(image_bytes).to_bytes(8, "big"))
     for raw in image_bytes:
+        digest.update(len(raw).to_bytes(8, "big"))
         digest.update(raw)
-    digest.update(params.encode("utf-8"))
+    digest.update(len(params).to_bytes(8, "big"))
+    digest.update(params)
     return digest.hexdigest()
 
 
@@ -84,6 +94,14 @@ def default_cache_root() -> Path:
     return Path(os.getenv("IMG2DIAGRAM_CACHE_DIR", Path.home() / ".cache" / "img2diagram"))
 
 
+class _LockEntry:
+    __slots__ = ("lock", "users")
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.users = 0
+
+
 class SingleFlight:
     """Collapse concurrent work on the same cache key into one upstream call.
 
@@ -94,15 +112,31 @@ class SingleFlight:
     """
 
     def __init__(self, max_entries: int = 512) -> None:
-        self._locks: dict[str, threading.Lock] = {}
+        if max_entries < 1:
+            raise ValueError("max_entries must be at least 1")
+        self._locks: dict[str, _LockEntry] = {}
         self._guard = threading.Lock()
         self.max_entries = max_entries
+
+    def _prune_idle(self, target: int) -> None:
+        if len(self._locks) <= target:
+            return
+        for key, entry in list(self._locks.items()):
+            if entry.users == 0:
+                del self._locks[key]
+                if len(self._locks) <= target:
+                    return
 
     @contextmanager
     def key(self, key: str):
         with self._guard:
-            if len(self._locks) >= self.max_entries:
-                self._locks.clear()
-            lock = self._locks.setdefault(key, threading.Lock())
-        with lock:
-            yield
+            self._prune_idle(self.max_entries - 1)
+            entry = self._locks.setdefault(key, _LockEntry())
+            entry.users += 1
+        try:
+            with entry.lock:
+                yield
+        finally:
+            with self._guard:
+                entry.users -= 1
+                self._prune_idle(self.max_entries)

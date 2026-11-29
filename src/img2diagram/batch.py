@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 from .pipeline import DiagramPipeline, load_graph
 
 _NAME_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
+MAX_MANIFEST_BYTES = 8 * 1024 * 1024
+MAX_JOBS = 10_000
 
 
 def _safe_job_dir(job_id: str, index: int) -> str:
@@ -31,19 +34,29 @@ def run_manifest(
     *,
     pipeline: DiagramPipeline | None = None,
     continue_on_error: bool = False,
+    allowed_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run jobs declared in a JSON manifest.
 
-    Each job may provide either ``graph`` (render-only) or ``images``
-    (extract + render). Relative paths are resolved from the manifest folder.
+    Relative paths are resolved from the manifest folder. When ``allowed_root``
+    is provided, inputs and outputs must stay within that directory. Omitting it
+    preserves the legacy trusted-manifest behaviour; the CLI always supplies the
+    manifest folder as its default boundary.
     """
     manifest_file = Path(manifest_path).resolve()
+    root = Path(allowed_root).resolve() if allowed_root is not None else None
     try:
-        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        with manifest_file.open("rb") as handle:
+            raw = handle.read(MAX_MANIFEST_BYTES + 1)
+        if len(raw) > MAX_MANIFEST_BYTES:
+            raise BatchError(f"Manifest exceeds the {MAX_MANIFEST_BYTES} byte limit")
+        manifest = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise BatchError(f"Cannot read manifest '{manifest_file}': {exc}") from exc
     if not isinstance(manifest, dict) or not isinstance(manifest.get("jobs"), list):
         raise BatchError("Manifest must be an object containing a jobs array")
+    if len(manifest["jobs"]) > MAX_JOBS:
+        raise BatchError(f"Manifest exceeds the {MAX_JOBS} job limit")
     if manifest.get("manifest_version", 1) != 1:
         raise BatchError(f"Unsupported manifest_version: {manifest.get('manifest_version')!r}")
 
@@ -51,7 +64,7 @@ def run_manifest(
         str(job["id"]) if isinstance(job, dict) and "id" in job else f"job-{index + 1}"
         for index, job in enumerate(manifest["jobs"])
     ]
-    duplicates = sorted({item for item in declared if declared.count(item) > 1})
+    duplicates = sorted(item for item, count in Counter(declared).items() if count > 1)
     if duplicates:
         raise BatchError(f"Duplicate job id(s): {', '.join(duplicates)}")
 
@@ -65,12 +78,13 @@ def run_manifest(
             output_dir = _resolve(
                 manifest_file.parent,
                 job.get("output_dir", f"build/{_safe_job_dir(job_id, index)}"),
+                root,
             )
             formats = job.get("formats", ["canvas", "mermaid"])
             if "graph" in job:
                 if not isinstance(job["graph"], str):
                     raise BatchError("Job.graph must be a path string")
-                graph_path = _resolve(manifest_file.parent, job["graph"])
+                graph_path = _resolve(manifest_file.parent, job["graph"], root)
                 graph = load_graph(graph_path)
                 result = engine.render(
                     graph,
@@ -89,7 +103,7 @@ def run_manifest(
                     raise BatchError("Job.images must be a non-empty array")
                 if any(not isinstance(item, str) for item in job["images"]):
                     raise BatchError("Job.images must contain file path strings")
-                images = [_resolve(manifest_file.parent, item) for item in job["images"]]
+                images = [_resolve(manifest_file.parent, item, root) for item in job["images"]]
                 merge_options = job.get("merge")
                 result = engine.run(
                     images,
@@ -128,6 +142,14 @@ def run_manifest(
     }
 
 
-def _resolve(base: Path, value: str | Path) -> Path:
+def _resolve(base: Path, value: str | Path, root: Path | None) -> Path:
+    if not isinstance(value, (str, Path)):
+        raise BatchError("Manifest paths must be strings")
     path = Path(value)
-    return path if path.is_absolute() else (base / path).resolve()
+    resolved = path.resolve() if path.is_absolute() else (base / path).resolve()
+    if root is not None:
+        try:
+            resolved.relative_to(root)
+        except ValueError as exc:
+            raise BatchError(f"Manifest path escapes allowed root '{root}': {value}") from exc
+    return resolved

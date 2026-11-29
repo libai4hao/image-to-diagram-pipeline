@@ -12,6 +12,7 @@ from .schema import child_map, safe_hex_color, validate_graph
 _MM_CONTROL = re.compile(r"[\r\n]+")
 _MM_STRUCTURAL = re.compile(r"[()\[\]{}|`]")
 _MM_SHAPE_CHARS = str.maketrans({"(": "（", ")": "）", "[": "［", "]": "］", "{": "｛", "}": "｝"})
+_MM_MARKDOWN_SPECIAL = re.compile(r"([\\\[\]()!])")
 _DESC_LIMIT = 160
 
 # Per-kind capability matrix: fields Mermaid renders losslessly for that kind.
@@ -66,6 +67,12 @@ def _escape(text: Any) -> str:
     return value.replace("\n", "<br/>")
 
 
+def _title(value: Any) -> str:
+    text = _MM_CONTROL.sub(" ", str(value))
+    text = html.escape(text, quote=False)
+    return _MM_MARKDOWN_SPECIAL.sub(r"\\\1", text)
+
+
 def _mindmap_root_label(text: Any) -> str:
     """The root sits inside ``root((...))``, so its own parens must be neutralised."""
     return _escape(text).translate(_MM_SHAPE_CHARS)
@@ -111,7 +118,7 @@ def _mermaid_ids(graph: dict[str, Any]) -> dict[str, str]:
 
 def render_mermaid(graph: dict[str, Any], *, warnings: list[str] | None = None) -> str:
     validate_graph(graph)
-    title = graph.get("title", "Diagram")
+    title = _title(graph.get("title", "Diagram"))
     if graph["kind"] == "matrix":
         positions = {
             "top-left": "TL",

@@ -29,6 +29,76 @@ from .registry import DEFAULT_REGISTRY
 
 logger = logging.getLogger(__name__)
 
+MAX_RENDER_BODY_BYTES = 8 * 1024 * 1024
+MAX_CONVERT_BODY_BYTES = 64 * 1024 * 1024
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+async def _send_body_too_large(scope, receive, send) -> None:
+    from starlette.responses import JSONResponse
+
+    response = JSONResponse(status_code=413, content={"detail": "Request body too large"})
+    await response(scope, receive, send)
+
+
+class _BodySizeLimitMiddleware:
+    def __init__(self, app, render_limit: int, convert_limit: int):
+        self.app = app
+        self.render_limit = render_limit
+        self.convert_limit = convert_limit
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        limit = self.render_limit if scope["path"] == "/v1/diagrams/render" else (
+            self.convert_limit if scope["path"] == "/v1/diagrams/convert" else None
+        )
+        if limit is None:
+            await self.app(scope, receive, send)
+            return
+        headers = dict(scope.get("headers", []))
+        try:
+            declared_size = int(headers.get(b"content-length", b"0"))
+        except ValueError:
+            declared_size = 0
+        if declared_size > limit:
+            await _send_body_too_large(scope, receive, send)
+            return
+        total = 0
+        too_large = False
+        replaced = False
+
+        async def limited_receive():
+            nonlocal total, too_large
+            message = await receive()
+            if message["type"] == "http.request":
+                total += len(message.get("body", b""))
+                if total > limit:
+                    too_large = True
+                    raise _BodyTooLarge
+            return message
+
+        async def limited_send(message):
+            nonlocal replaced
+            if too_large and not replaced:
+                if message["type"] == "http.response.start":
+                    replaced = True
+                    await _send_body_too_large(scope, receive, send)
+                    return
+                if message["type"] == "http.response.body":
+                    return
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, limited_send)
+        except _BodyTooLarge:
+            if not replaced:
+                await _send_body_too_large(scope, receive, send)
+
 
 def create_app(
     pipeline: DiagramPipeline | None = None,
@@ -51,6 +121,11 @@ def create_app(
     )
     expected_token = service_token or os.getenv("IMG2DIAGRAM_SERVICE_TOKEN")
     app = FastAPI(title="Image-to-Diagram Pipeline API", version=__version__)
+    app.add_middleware(
+        _BodySizeLimitMiddleware,
+        render_limit=MAX_RENDER_BODY_BYTES,
+        convert_limit=MAX_CONVERT_BODY_BYTES,
+    )
     # FastAPI 在路由注册时解析默认值；把 File(...) 提出参数默认位置，避免每次 import 都构造一次
     required_files = File(...)
 

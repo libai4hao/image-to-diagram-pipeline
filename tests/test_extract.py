@@ -1,9 +1,10 @@
 import json
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
-from img2diagram.extract import extract_graph
+from img2diagram.extract import ExtractError, extract_graph
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -62,6 +63,28 @@ def test_extractor_rejects_non_image_before_network_call(tmp_path, monkeypatch):
         assert "supported readable raster image" in str(exc)
     else:
         raise AssertionError("Expected invalid image error")
+
+
+def test_extractor_rejects_oversized_streamed_response(tmp_path, monkeypatch):
+    image_path = tmp_path / "diagram.png"
+    Image.new("RGB", (16, 16), "white").save(image_path)
+
+    class StreamingResponse:
+        encoding = "utf-8"
+
+        def raise_for_status(self):
+            return None
+
+        def iter_content(self, chunk_size):
+            yield b"x" * 129
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr("img2diagram.extract.MAX_RESPONSE_BYTES", 128)
+    monkeypatch.setattr("img2diagram.extract.requests.post", lambda *a, **k: StreamingResponse())
+    with pytest.raises(ExtractError, match="response exceeds"):
+        extract_graph([image_path], model="vision-test", api_key="local")
 
 
 def test_extractor_without_requests_dependency_gives_actionable_error(tmp_path, monkeypatch):

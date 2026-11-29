@@ -11,11 +11,12 @@ from img2diagram import (
     DiagramPipeline,
     GraphValidationError,
     InputError,
+    LayoutOptions,
     PipelineConfig,
     layout,
     load_graph,
 )
-from img2diagram.cli import build_parser
+from img2diagram.cli import build_parser, main
 from img2diagram.extract import _image_data_url
 from img2diagram.pipeline import collect_warnings
 from img2diagram.registry import (
@@ -246,6 +247,49 @@ def test_matrix_renderer_escapes_html_in_labels_and_items():
     assert "&lt;img" in text
 
 
+def test_canvas_escapes_markdown_links_and_images():
+    graph = _graph(
+        [{"id": "a", "label": "![alt](https://example.test/pixel.png)",
+          "description": "[click](javascript:alert(1))"}],
+        [],
+    )
+    text = render_canvas(graph)["nodes"][0]["text"]
+    assert "![alt](https://" not in text
+    assert "[click](javascript:" not in text
+    assert r"!\[alt\]\(https://example.test/pixel.png\)" in text
+    assert r"\[click\]\(javascript:alert\(1\)\)" in text
+
+
+def test_canvas_matrix_items_escape_markdown_links():
+    quadrants = [
+        {"id": f"q{index}", "label": "Q", "position": position,
+         "items": ["![x](https://example.test/x.png)"]}
+        for index, position in enumerate(
+            ("top-left", "top-right", "bottom-left", "bottom-right"), 1
+        )
+    ]
+    graph = {"schema_version": "1.0", "title": "esc", "kind": "matrix", "quadrants": quadrants}
+    text = render_canvas(graph)["nodes"][0]["text"]
+    assert "![x](https://" not in text
+    assert r"!\[x\]\(https://example.test/x.png\)" in text
+
+
+def test_mindmap_tree_edge_ids_are_unique_for_colon_containing_ids():
+    graph = {
+        "schema_version": "1.0", "title": "ids", "kind": "mindmap", "root": "root",
+        "nodes": [
+            {"id": "root", "label": "Root"},
+            {"id": "a:b", "label": "AB", "parent": "root"},
+            {"id": "c", "label": "C", "parent": "a:b"},
+            {"id": "a", "label": "A", "parent": "root"},
+            {"id": "b:c", "label": "BC", "parent": "a"},
+        ],
+    }
+    canvas = render_canvas(graph, layout(graph, LayoutOptions(density="node")))
+    edge_ids = [edge["id"] for edge in canvas["edges"]]
+    assert len(edge_ids) == len(set(edge_ids)) == 4
+
+
 def test_matrix_renderer_rejects_injected_colour():
     quadrants = [
         {"id": f"q{index}", "label": "Q", "position": position, "color": "#1683D8",
@@ -270,6 +314,15 @@ def test_mermaid_escapes_angle_brackets_and_quotes():
     assert "<b>bold</b>" not in mermaid
     assert "&lt;b&gt;" in mermaid
     assert "<script>" not in mermaid
+
+
+def test_mermaid_title_cannot_inject_new_markdown_blocks():
+    graph = _graph([{"id": "a", "label": "A"}], [])
+    graph["title"] = "safe\n```mermaid\nflowchart LR\n```\n[click](javascript:alert(1))"
+    mermaid = render_mermaid(graph)
+    assert mermaid.splitlines()[0].startswith("# safe")
+    assert "[click](javascript:" not in mermaid.splitlines()[0]
+    assert sum(line.strip().startswith("```mermaid") for line in mermaid.splitlines()) == 1
 
 
 def test_mindmap_quotes_structural_parentheses():
@@ -319,6 +372,52 @@ def test_mime_type_follows_content_not_extension(tmp_path):
 
 
 # ------------------------------------------------------------------- CLI/plug
+def test_cli_run_forwards_all_merge_tuning_flags(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    calls = []
+
+    def fake_run(self, images, **kwargs):
+        calls.append((images, kwargs))
+        return SimpleNamespace(
+            merged_image=None, graph_path=None, graph={}, output_paths={}, warnings=[]
+        )
+
+    monkeypatch.setattr(DiagramPipeline, "run", fake_run)
+    output = tmp_path / "out"
+    code = main([
+        "run", "a.png", "b.png", "--offset", "12,34", "--no-cache",
+        "--prefer-second-from-y", "56", "--clear-uncovered", "--crop-bottom", "7",
+        "--output-dir", str(output),
+    ])
+
+    assert code == 0
+    assert calls[0][1]["merge"] == {
+        "offset": (12, 34), "prefer_second_from_y": 56,
+        "clear_uncovered": True, "crop_bottom": 7,
+    }
+
+
+def test_cli_run_rejects_merge_tuning_without_alignment(monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError("pipeline must not run for invalid merge options")
+
+    monkeypatch.setattr(DiagramPipeline, "run", fail)
+    assert main([
+        "run", "a.png", "b.png", "--crop-bottom", "10", "--no-cache",
+    ]) == 2
+
+
+def test_cli_run_rejects_clear_uncovered_without_patch_start(monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError("pipeline must not run for invalid merge options")
+
+    monkeypatch.setattr(DiagramPipeline, "run", fail)
+    assert main([
+        "run", "a.png", "b.png", "--offset", "1,2", "--clear-uncovered", "--no-cache",
+    ]) == 2
+
+
 def test_cli_rejects_offset_together_with_auto_stitch():
     with pytest.raises(SystemExit):
         build_parser().parse_args(
@@ -375,6 +474,46 @@ def test_null_coordinates_fall_back_to_defaults_in_process():
 def test_non_finite_coordinates_are_rejected():
     graph = _graph([{"id": "a", "label": "A", "x": float("nan")}], [])
     with pytest.raises(GraphValidationError, match="finite"):
+        validate_graph(graph)
+
+
+def test_unhashable_schema_fields_raise_validation_errors():
+    for field, value in (("kind", []), ("direction", [])):
+        graph = _graph([{"id": "a", "label": "A"}], [])
+        graph[field] = value
+        with pytest.raises(GraphValidationError):
+            validate_graph(graph)
+    graph = _graph([{"id": "a", "label": "A", "shape": []}], [])
+    with pytest.raises(GraphValidationError, match="shape"):
+        validate_graph(graph)
+
+
+def test_out_of_range_integer_coordinates_are_rejected():
+    huge = 10 ** 1000
+    graph = _graph([{"id": "a", "label": "A", "x": huge, "y": 0}], [])
+    with pytest.raises(GraphValidationError, match="finite"):
+        validate_graph(graph)
+
+
+def test_fractional_positive_dimensions_never_become_zero_boxes():
+    graph = _graph([{"id": "a", "label": "A", "width": 0.5, "height": 0.5}], [])
+    validate_graph(graph)
+    box = layout(graph).boxes["a"]
+    assert box.w >= 1 and box.h >= 1
+
+
+def test_matrix_quadrant_dimensions_are_validated():
+    graph = {
+        "schema_version": "1.0", "title": "m", "kind": "matrix",
+        "quadrants": [
+            {"id": f"q{index}", "label": "Q", "position": position, "items": []}
+            for index, position in enumerate(
+                ("top-left", "top-right", "bottom-left", "bottom-right"), 1
+            )
+        ],
+    }
+    graph["quadrants"][0]["width"] = -1
+    with pytest.raises(GraphValidationError, match="width"):
         validate_graph(graph)
 
 
@@ -466,9 +605,11 @@ def test_batch_job_id_cannot_escape_the_manifest_directory(tmp_path):
     from img2diagram.batch import run_manifest
 
     sample = ROOT / "samples/swot-flat-management/graph.json"
+    local_sample = tmp_path / "sample.json"
+    local_sample.write_bytes(sample.read_bytes())
     manifest = tmp_path / "manifest.json"
     manifest.write_text(
-        json.dumps({"manifest_version": 1, "jobs": [{"id": "../../evil", "graph": str(sample)}]}),
+        json.dumps({"manifest_version": 1, "jobs": [{"id": "../../evil", "graph": str(local_sample)}]}),
         encoding="utf-8",
     )
     report = run_manifest(manifest)
@@ -563,24 +704,28 @@ def test_extractor_retries_once_with_stricter_instructions(tmp_path, monkeypatch
     assert "previous answer could not be parsed" in calls[1]["json"]["messages"][0]["content"]
 
 
-def test_extractor_reports_upstream_error_body(tmp_path, monkeypatch):
+def test_extractor_redacts_upstream_error_body_and_credentials(tmp_path, monkeypatch):
     import requests
 
     from img2diagram.extract import ExtractError, extract_graph
 
     class ErrorResponse:
         status_code = 401
-        text = "invalid api key"
+        text = "invalid api key secret-response-body"
 
         def raise_for_status(self):
             raise requests.HTTPError("401 Client Error")
 
     monkeypatch.setattr("img2diagram.extract.requests.post", lambda *a, **k: ErrorResponse())
-    with pytest.raises(ExtractError, match="invalid api key"):
+    with pytest.raises(ExtractError) as excinfo:
         extract_graph(
-            [_png(tmp_path)], api_key="bad", base_url="http://localhost:11434/v1",
+            [_png(tmp_path)], api_key="bad", base_url="http://user:password@localhost:11434/v1",
             model="vision-test",
         )
+    message = str(excinfo.value)
+    assert "HTTP 401" in message
+    assert "localhost:11434/v1/chat/completions" in message
+    assert "password" not in message and "secret" not in message
 
 
 def test_extractor_requires_a_key_for_the_hosted_openai_endpoint(tmp_path, monkeypatch):

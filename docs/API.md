@@ -136,9 +136,9 @@ config, provenance = PipelineConfig.from_sources(
 
 配置文件支持 TOML（Python 3.10 需 `tomli`，已作条件依赖）或 JSON；文件中不存明文密钥，只用 `api_key_env` 指向环境变量名。CLI 提供 `--config / --base-url / --model / --timeout / --no-verify-tls / --show-config`，`--show-config` 打印各项取值来源（密钥脱敏）。
 
-缓存只存通过校验的 graph JSON，键为 sha256(图片字节 + 规范化参数)，参数包含系统提示词哈希，因此升级提示词不会命中旧结果；渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 `~/.cache/img2diagram`，可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。同一进程内，同键并发请求会被 single-flight 合并成一次上游调用，其余请求等锁后直接读缓存。
+缓存只存通过校验的 graph JSON，键为 sha256(带长度边界的图片字节 + 规范化参数)，参数包含系统提示词哈希、`kind`、`title`、`direction`、`matrix_type` 以及实际生效的端点和模型，因此升级提示词或更换请求约束不会命中旧结果；渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 `~/.cache/img2diagram`，可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。同一进程内，同键并发请求会被 single-flight 合并成一次上游调用，其余请求等锁后直接读缓存；锁表只淘汰空闲锁，不会移除仍在使用的锁。
 
-并发护栏：进程内信号量限制同时上游调用数（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2），排队上限由 `IMG2DIAGRAM_QUEUE_TIMEOUT`（默认 30s）控制，超时返回 503 + `Retry-After`；单次请求最多 4 张图、总像素上限 40MP、长边超过 2048 先缩放再发送、上游 `max_tokens` 上限 8192。
+并发护栏：进程内信号量限制同时上游调用数（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2），排队上限由 `IMG2DIAGRAM_QUEUE_TIMEOUT`（默认 30s）控制，超时返回 503 + `Retry-After`；单次请求最多 4 张图、单文件不超过 50 MiB、总像素上限 40MP、长边超过 2048 先缩放再发送、上游 `max_tokens` 上限 8192、响应体不超过 4 MiB。所有重试共享同一个超时截止时间。
 
 注册表：`RendererRegistry` 为实例（`child()` 继承、`freeze()` 冻结快照），HTTP 启动时冻结子副本。`RendererSpec` 字段为 `name`、`extension`、`render`、`builtin`、`wants_layout`（`True` 时以 `render(graph, layout)` 调用）、`accepts_warnings`（`True` 时以 `render(graph, warnings=list)` 调用）。entry-point 插件（组名 `img2diagram.renderers`）惰性加载，单个插件失败只记入 `load_errors`，在被请求时才报错，其余格式不受影响。模块级的 `register_renderer` / `unregister_renderer` / `list_renderers` 是进程级便利接口，转调 `DEFAULT_REGISTRY`，签名与行为不变；需要隔离的服务应自己持有 `RendererRegistry` 实例。
 
@@ -153,9 +153,11 @@ if ($LASTEXITCODE -ne 0) { throw "Diagram rendering failed" }
 
 ## 批处理 Manifest
 
-`img2diagram batch examples/workflow-manifest.json` 可在一个现有构建任务中渲染多个已有 graph JSON。Manifest 中的相对路径以 Manifest 所在目录为基准；单个任务可指定 `graph`（只渲染）或 `images`（视觉提取并渲染）。失败默认停止；添加 `--continue-on-error` 可继续其他任务并在报告里列出错误。
+`img2diagram batch examples/workflow-manifest.json --root .` 可在一个现有构建任务中渲染多个已有 graph JSON。Manifest 中的相对路径以 Manifest 所在目录为基准；单个任务可指定 `graph`（只渲染）或 `images`（视觉提取并渲染）。失败默认停止；添加 `--continue-on-error` 可继续其他任务并在报告里列出错误。
 
-任务 `id` 在拼进默认输出目录（`build/<id>`）前会清洗成单个路径片段，`../` 之类的输入不会逃出 manifest 目录；重复 `id`、`images` 不是数组、`graph` 不是字符串都会在执行前被拒。
+CLI 的 `graph`、`images` 和 `output_dir` 路径默认必须解析在 Manifest 所在目录内，拒绝 `../` 和目录外绝对路径；可信 Manifest 可用 `--root <目录>` 显式扩大允许范围。Python API 对应参数是 `run_manifest(..., allowed_root=...)`；为了兼容旧调用，Python API 省略该参数时仍按可信 Manifest 处理，不做路径围栏，新集成应显式传入允许根目录。Manifest 文件上限 8 MiB，任务数上限 10000。
+
+任务 `id` 在拼进默认输出目录（`build/<id>`）前会清洗成单个路径片段；重复 `id`、`images` 不是数组、`graph` 不是字符串都会在执行前被拒。上面示例的 `../build` 输出位于 Manifest 目录之外，运行时需配合 `--root .`（或把输出改到 Manifest 目录内）。
 
 ```json
 {
@@ -179,7 +181,7 @@ if ($LASTEXITCODE -ne 0) { throw "Diagram rendering failed" }
 }
 ```
 
-如果任务包含 `merge`，要求恰好两张图片；`offset` 可以省略，省略时用 OpenCV 自动对齐（需安装 `auto-stitch` 额外依赖），也可以显式给出：
+如果任务包含 `merge`，要求恰好两张图片；`offset` 可以省略，省略时用 OpenCV 自动对齐（需安装 `auto-stitch` 额外依赖），也可以显式给出。拼图拒绝覆盖任一输入文件，单图限制 50 MiB / 40MP，合并画布限制 80MP，输出采用临时文件加原子替换。
 
 ```json
 "merge": { "offset": [52, 207], "prefer_second_from_y": 593, "clear_uncovered": true, "crop_bottom": 30 }
@@ -238,9 +240,9 @@ HTTP 层的状态码约定：
 
 - `400`：请求参数或格式非法（`formats` 未知、文件为空）
 - `401`：Bearer Token 缺失或不匹配
-- `413`：单文件超过 20 MiB 或总量超过 60 MiB
+- `413`：请求体超过 8 MiB（render）或 64 MiB（convert），或单文件超过 20 MiB / 总量超过 60 MiB
 - `422`：Graph JSON 结构校验失败
-- `502`：上游视觉模型返回错误（响应体摘要会附在 `detail` 中）
+- `502`：上游视觉模型返回错误（只返回状态码和脱敏端点，不回显响应体或凭据）
 - `504`：上游视觉模型超时
 - `500`：未预期异常，只返回 `Internal server error`，详细信息仅记录在服务端日志
 

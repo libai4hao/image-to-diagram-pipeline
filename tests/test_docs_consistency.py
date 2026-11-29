@@ -61,7 +61,7 @@ def test_every_module_and_package_is_listed_in_readme():
     listed = set(re.findall(r"[├└]── (\w+\.py)", content))
     listed |= {f"{name}/" for name in re.findall(r"[├└]── (\w+)/", content)}
     modules = {p.name for p in SRC.glob("*.py") if p.name != "__init__.py"}
-    packages = {p.name + "/" for p in SRC.iterdir() if p.is_dir()}
+    packages = {p.name + "/" for p in SRC.iterdir() if p.is_dir() and p.name != "__pycache__"}
     assert modules - listed == set()
     assert packages - listed == set()
 
@@ -214,7 +214,7 @@ def test_pipeline_result_fields_are_all_documented():
 
 
 def test_example_manifest_still_runs():
-    report = run_manifest(ROOT / "examples" / "workflow-manifest.json")
+    report = run_manifest(ROOT / "examples" / "workflow-manifest.json", allowed_root=ROOT)
     assert (report["total"], report["succeeded"], report["failed"]) == (3, 3, 0)
 
 

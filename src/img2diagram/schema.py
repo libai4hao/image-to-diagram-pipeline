@@ -13,6 +13,7 @@ import re
 from typing import Any
 
 SCHEMA_VERSION = "1.0"
+MAX_LAYOUT_NUMBER = 2**53 - 1
 KINDS = frozenset({"mindmap", "process", "graph", "matrix"})
 SHAPES = frozenset({"rect", "round", "pill", "diamond"})
 DIRECTIONS = frozenset({"LR", "RL", "TB", "BT"})
@@ -38,13 +39,11 @@ def safe_hex_color(value: Any, fallback: str) -> str:
     return fallback
 
 
-def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
 def _is_finite_number(value: Any) -> bool:
-    """Numbers that can safely reach ``int()``: no NaN, no +/-infinity."""
-    return _is_number(value) and math.isfinite(value)
+    """Finite layout numbers that remain interoperable with JavaScript clients."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return abs(value) <= MAX_LAYOUT_NUMBER and math.isfinite(value)
 
 
 def int_field(node: dict[str, Any], field: str, default: int) -> int:
@@ -56,7 +55,10 @@ def int_field(node: dict[str, Any], field: str, default: int) -> int:
     """
     value = node.get(field)
     if _is_finite_number(value):
-        return int(value)
+        converted = int(value)
+        if field in {"width", "height"}:
+            return max(1, converted)
+        return converted
     return default
 
 
@@ -110,7 +112,7 @@ def _validate_node(index: int, node: Any, seen_ids: set[str]) -> None:
     if description is not None and not isinstance(description, str):
         raise GraphValidationError(f"nodes[{index}].description must be a string")
     shape = node.get("shape")
-    if shape is not None and shape not in SHAPES:
+    if shape is not None and (not isinstance(shape, str) or shape not in SHAPES):
         raise GraphValidationError(f"nodes[{index}].shape must be one of {sorted(SHAPES)}")
     color = node.get("color")
     if color is not None and not _valid_canvas_color(color):
@@ -155,7 +157,7 @@ def _validate_quadrant(index: int, quadrant: Any, seen_ids: set[str], seen_posit
     if _is_blank_text(quadrant.get("label")):
         raise GraphValidationError(f"quadrants[{index}].label must be a non-empty string")
     position = quadrant.get("position")
-    if position not in MATRIX_POSITIONS:
+    if not isinstance(position, str) or position not in MATRIX_POSITIONS:
         raise GraphValidationError(
             f"quadrants[{index}].position must be one of {sorted(MATRIX_POSITIONS)}"
         )
@@ -166,6 +168,16 @@ def _validate_quadrant(index: int, quadrant: Any, seen_ids: set[str], seen_posit
         value = quadrant.get(field)
         if value is not None and safe_hex_color(value, "") == "":
             raise GraphValidationError(f"quadrants[{index}].{field} must be a hex colour")
+    for field in ("x", "y"):
+        value = quadrant.get(field)
+        if value is not None and not _is_finite_number(value):
+            raise GraphValidationError(f"quadrants[{index}].{field} must be a finite number or null")
+    for field in ("width", "height"):
+        value = quadrant.get(field)
+        if value is not None and (not _is_finite_number(value) or value <= 0):
+            raise GraphValidationError(
+                f"quadrants[{index}].{field} must be a positive finite number"
+            )
     items = quadrant.get("items")
     if not isinstance(items, list):
         raise GraphValidationError(f"quadrants[{index}].items must be an array")
@@ -196,10 +208,12 @@ def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
     if _is_blank_text(graph.get("title")):
         raise GraphValidationError("title must be a non-empty string")
     kind = graph.get("kind")
-    if kind not in KINDS:
+    if not isinstance(kind, str) or kind not in KINDS:
         raise GraphValidationError("kind must be one of: mindmap, process, graph, matrix")
     direction = graph.get("direction")
-    if direction is not None and direction not in DIRECTIONS:
+    if direction is not None and (
+        not isinstance(direction, str) or direction not in DIRECTIONS
+    ):
         raise GraphValidationError(f"direction must be one of {sorted(DIRECTIONS)}")
     uncertain = graph.get("uncertain")
     if uncertain is not None:
@@ -220,7 +234,7 @@ def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
     if kind == "mindmap":
         by_id = {node["id"]: node for node in nodes}
         root_id = graph.get("root")
-        if root_id not in ids:
+        if not isinstance(root_id, str) or root_id not in ids:
             raise GraphValidationError("mindmap.root must reference an existing node")
         for node in nodes:
             parent = node.get("parent")
@@ -231,16 +245,24 @@ def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
                 raise GraphValidationError(
                     f"Mindmap node {node['id']} has missing parent {parent!r}"
                 )
-            seen = {node["id"]}
-            cursor = parent
-            while cursor is not None:
-                if cursor in seen:
-                    raise GraphValidationError(f"Parent cycle detected at {cursor}")
-                seen.add(cursor)
+        state: dict[str, int] = {}
+        for node in nodes:
+            start = node["id"]
+            if state.get(start, 0) == 2:
+                continue
+            path: list[str] = []
+            cursor: str | None = start
+            while cursor is not None and state.get(cursor, 0) == 0:
+                state[cursor] = 1
+                path.append(cursor)
                 cursor = by_id[cursor].get("parent")
+            if cursor is not None and state.get(cursor) == 1:
+                raise GraphValidationError(f"Parent cycle detected at {cursor}")
+            for node_id in path:
+                state[node_id] = 2
     elif kind == "matrix":
         matrix_type = graph.get("matrix_type", "generic")
-        if matrix_type not in MATRIX_TYPES:
+        if not isinstance(matrix_type, str) or matrix_type not in MATRIX_TYPES:
             raise GraphValidationError("matrix_type must be generic or swot")
         quadrants = graph.get("quadrants")
         if not isinstance(quadrants, list) or not quadrants:

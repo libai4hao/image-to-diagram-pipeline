@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import re
 from typing import Any
 
 from .layout import DiagramLayout, LayoutOptions, branch_color, layout
@@ -17,14 +18,12 @@ def _id(prefix: str, value: str) -> str:
     return f"{prefix}-{digest}"
 
 
-def _html_text(value: Any) -> str:
-    """Escape text placed inside the renderer's own HTML markup.
+_MARKDOWN_SPECIAL = re.compile(r"([\\\[\]()!])")
 
-    Matrix cards join entries with line breaks, so an embedded newline would
-    break the list; collapse it to a space.
-    """
-    text = html.escape(str(value), quote=True)
-    return text.replace("\r", " ").replace("\n", " ")
+
+def _html_text(value: Any) -> str:
+    """Escape untrusted text used in markup or Markdown list items."""
+    return _markdown_text(value, single_line=True)
 
 
 def _markdown_text(value: Any, *, single_line: bool = False) -> str:
@@ -35,6 +34,7 @@ def _markdown_text(value: Any, *, single_line: bool = False) -> str:
     ``single_line`` is used for list items, where a newline would split the item.
     """
     text = html.escape(str(value), quote=False).replace("\r\n", "\n").replace("\r", "\n")
+    text = _MARKDOWN_SPECIAL.sub(r"\\\1", text)
     if single_line:
         return text.replace("\n", " ")
     return text
@@ -156,7 +156,7 @@ def render_canvas(
                     nodes_by_id[edge_plan.to_id].get("color")
                 ) or branch_color(branch_of.get(edge_plan.to_id, 0))
                 edges.append({
-                    "id": _id("edge", f"{edge_plan.from_id}:{edge_plan.to_id}"),
+                    "id": _id("edge", f"{edge_plan.from_id}:{edge_plan.to_id}:{edge_plan.index}"),
                     "fromNode": _id("node", edge_plan.from_id),
                     "fromSide": edge_plan.from_side,
                     "toNode": _id("node", edge_plan.to_id),

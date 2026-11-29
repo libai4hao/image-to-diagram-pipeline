@@ -19,7 +19,7 @@
 }
 ```
 
-`parent` 表示层级，`order` 表示同级节点顺序。一级主题可以携带 `color`（Obsidian Canvas 颜色编号 1–6）。
+`parent` 表示层级，`order` 表示同级节点顺序。`root` 必须是字符串并引用已有节点。一级主题可以携带 `color`（Obsidian Canvas 颜色编号 1–6）。
 
 ## 执行流程图
 
@@ -55,7 +55,7 @@
 `validate_graph()` 与 JSON Schema 共同要求：
 
 - `schema_version` 必须等于 `"1.0"`，`title` 必须非空，`kind` 必须是四种之一。
-- `nodes[].id` / `label` 非空且唯一；`order` 必须是整数；`x`/`y` 为数值，`width`/`height` 为正数；`shape` 只能取 `rect`、`round`、`pill`、`diamond`；`color` 只接受 Canvas 颜色编号 1–6（整数或数字字符串）。
+- `nodes[].id` / `label` 非空且唯一；`order` 必须是整数；`x`/`y` 为数值，`width`/`height` 为正数；坐标与尺寸绝对值不超过 JavaScript 安全整数 `9007199254740991`；`shape` 只能取 `rect`、`round`、`pill`、`diamond`；`color` 只接受 Canvas 颜色编号 1–6（整数或数字字符串）。
 - `edges[].from` / `to` 必须引用已有节点；`directed` 必须是布尔值；`label` 必须是字符串。
 - 象限 `color` / `fill` 必须是十六进制颜色（`#RGB` 或 `#RRGGBB`）；四个 `position` 必须齐全且不重复。
 - `uncertain` 必须是非空字符串数组。

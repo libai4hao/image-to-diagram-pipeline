@@ -24,28 +24,33 @@ def find_back_edges(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) ->
     outgoing: dict[str, list[int]] = {node["id"]: [] for node in nodes}
     for index, edge in enumerate(edges):
         outgoing[edge["from"]].append(index)
+        if not edge.get("directed", True) and edge["to"] != edge["from"]:
+            outgoing[edge["to"]].append(index)
     color = {node["id"]: 0 for node in nodes}  # 0 white, 1 gray, 2 black
     back: set[int] = set()
     for node in nodes:
         if color[node["id"]] != 0:
             continue
-        stack: list[tuple[str, int]] = [(node["id"], 0)]
+        stack: list[tuple[str, int, int]] = [(node["id"], 0, -1)]
         color[node["id"]] = 1
         while stack:
-            current, cursor = stack[-1]
+            current, cursor, parent_edge = stack[-1]
             indices = outgoing[current]
             if cursor >= len(indices):
                 color[current] = 2
                 stack.pop()
                 continue
-            stack[-1] = (current, cursor + 1)
+            stack[-1] = (current, cursor + 1, parent_edge)
             edge_index = indices[cursor]
-            target = edges[edge_index]["to"]
+            edge = edges[edge_index]
+            if edge_index == parent_edge and not edge.get("directed", True):
+                continue
+            target = edge["to"] if edge["from"] == current else edge["from"]
             if color[target] == 1:
                 back.add(edge_index)
             elif color[target] == 0:
                 color[target] = 1
-                stack.append((target, 0))
+                stack.append((target, 0, edge_index))
     return back
 
 
