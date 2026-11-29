@@ -11,6 +11,7 @@ from typing import Any
 from .batch import run_manifest
 from .extract import extract_graph
 from .merge import merge_pair
+from .pipeline import collect_warnings
 from .render_canvas import dumps_canvas
 from .render_mermaid import render_mermaid
 from .schema import validate_graph
@@ -47,6 +48,11 @@ def _slug(value: str) -> str:
     import re
     slug = re.sub(r"[^\w\-]+", "-", value, flags=re.UNICODE).strip("-").lower()
     return slug or "diagram"
+
+
+def _report_warnings(graph: dict[str, Any]) -> None:
+    for message in collect_warnings(graph):
+        print(f"WARN: {message}", file=sys.stderr)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -101,10 +107,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--title", default=None)
     run.add_argument("--kind", choices=["auto", "mindmap", "process", "graph", "matrix"], default="auto")
     run.add_argument("--format", choices=["canvas", "mermaid", "both"], default="both")
-    run.add_argument("--offset", type=_parse_offset, default=None,
-                     help="For two overlapping images, place image 2 at X,Y relative to image 1")
-    run.add_argument("--auto-stitch", action="store_true",
-                     help="Try to align exactly two images using optional OpenCV")
+    align = run.add_mutually_exclusive_group()
+    align.add_argument("--offset", type=_parse_offset, default=None,
+                       help="For two overlapping images, place image 2 at X,Y relative to image 1")
+    align.add_argument("--auto-stitch", action="store_true",
+                       help="Try to align exactly two images using optional OpenCV")
     run.add_argument("--prefer-second-from-y", type=int, default=None)
     run.add_argument("--clear-uncovered", action="store_true")
     run.add_argument("--crop-bottom", type=int, default=0)
@@ -133,10 +140,12 @@ def main(argv: list[str] | None = None) -> int:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(json.dumps(graph, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(f"Graph JSON: {args.output}")
+            _report_warnings(graph)
             return 0
 
         if args.command == "render":
             graph = _load_graph(args.graph)
+            _report_warnings(graph)
             for path in _write_render(graph, args.format, args.output_dir):
                 print(path)
             return 0
@@ -187,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
             graph_path = args.output_dir / "graph.json"
             graph_path.write_text(json.dumps(graph, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(f"Graph JSON: {graph_path}")
+            _report_warnings(graph)
             for path in _write_render(graph, args.format, args.output_dir):
                 print(path)
             return 0

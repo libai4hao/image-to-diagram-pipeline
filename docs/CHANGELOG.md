@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.2 - Correctness & Reliability
+
+纯质量版本：不新增功能模块，只修正确性缺陷、补齐契约校验和回归测试。
+
+- **Mermaid 节点 ID 碰撞**：`node-1` 与 `node_1` 清洗后同名的问题修复。`_mermaid_ids()` 维护 `原始 id → Mermaid id` 映射，冲突时追加原始 id 的短哈希后缀，节点声明与连线统一走映射。
+- **Canvas 无向边**：JSON Canvas 的 `toEnd` 默认是 `arrow`，此前 `directed: false` 的边仍带箭头。现在显式写 `toEnd: "none"`，有向边显式写 `toEnd: "arrow"`。
+- **环状关系图布局**：拓扑分层无法表达环。新增 `layout.py`：无环图继续按拓扑分层，有环且无坐标时改用简单网格，有坐标时优先用坐标；连线附着方向一律按最终几何计算，不再只看拓扑层级。
+- **Schema 契约统一**：`validate_graph()` 现在强制 `schema_version == "1.0"` 与非空 `title`，并校验 `order`（整数）、坐标/尺寸（数值且宽高为正）、颜色（Canvas 1–6 或十六进制）、`shape`、`direction`、`directed`、`uncertain` 等字段；`process`/`graph` 必须带 `edges` 数组。类型错误统一抛 `GraphValidationError`，`child_map()` 不再把 `int`/`str` 混排的 `order` 变成 `TypeError`。
+- **文本与颜色转义**：Canvas 矩阵卡片标题与条目、Mermaid 标签统一 HTML 转义；Mermaid 含括号类结构字符的思维导图文本自动加引号；非法十六进制颜色在校验阶段拒绝，渲染器另有安全回退。
+- **`uncertain` 转警告**：`PipelineResult.warnings` 不再恒为空，`collect_warnings()` 把未确认内容、无向边、环状网格布局等降级信息汇总，CLI 输出 `WARN:` 到 stderr，HTTP 响应新增 `warnings` 字段，批处理报告沿用。
+- **图片 MIME**：按 Pillow 解码出的真实格式判断，扩展名与实际内容不一致时不再向模型谎报 MIME。
+- **CLI 参数互斥**：`run` 的 `--offset` 与 `--auto-stitch` 放进同一互斥组。
+- **HTTP 并发**：`/v1/diagrams/convert` 的同步模型调用改走 `run_in_threadpool`，不阻塞事件循环。
+- **Renderer 扩展名冲突**：注册时检测已被占用的输出后缀（`.md`、`.canvas` 等），避免两个 renderer 覆盖同一文件。
+- **Schema 随包分发**：`schemas/graph.schema.json` 增加包内副本 `src/img2diagram/schemas/graph.schema.json`，通过 `package-data` 进入 wheel；测试断言两份内容一致，避免漂移。
+- **回归测试**：新增 `tests/test_correctness.py`（24 项）与 `tests/test_schema_contract.py`（6 项，含与 JSON Schema 的一致性比对），测试总数 25 → 55。
+- 版本文档统一：README、GIT-QUICKSTART、INTEGRATION、API 中残留的 `v0.3.0` / `v0.3.1` 引用更新为 `v0.3.2`。
+
 ## 0.3.1 - 依赖分层与元数据修正
 
 - `requests` 从必装依赖改为可选 `extract` 额外依赖：只做 Canvas / Mermaid / 自定义 renderer 导出的项目不必再引入 HTTP 客户端。

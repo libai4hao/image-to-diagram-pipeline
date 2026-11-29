@@ -1,0 +1,341 @@
+"""Regression tests for the v0.3.2 correctness fixes."""
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from img2diagram import (
+    DiagramPipeline,
+    GraphValidationError,
+    PipelineConfig,
+    load_graph,
+)
+from img2diagram.cli import build_parser
+from img2diagram.extract import _image_data_url
+from img2diagram.pipeline import collect_warnings
+from img2diagram.registry import (
+    RendererRegistrationError,
+    register_renderer,
+    unregister_renderer,
+)
+from img2diagram.render_canvas import render_canvas
+from img2diagram.render_mermaid import render_mermaid
+from img2diagram.schema import child_map, validate_graph
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _graph(nodes, edges, **extra):
+    graph = {"schema_version": "1.0", "title": "regression", "kind": "graph", "nodes": nodes, "edges": edges}
+    graph.update(extra)
+    return graph
+
+
+def _centre(node):
+    return (
+        node["x"] + node["width"] / 2,
+        node["y"] + node["height"] / 2,
+    )
+
+
+def _expected_side(source, target):
+    sx, sy = _centre(source)
+    tx, ty = _centre(target)
+    dx, dy = tx - sx, ty - sy
+    if abs(dx) >= abs(dy):
+        return ("right", "left") if dx >= 0 else ("left", "right")
+    return ("bottom", "top") if dy >= 0 else ("top", "bottom")
+
+
+# --------------------------------------------------------------- Mermaid IDs
+def test_mermaid_ids_do_not_collide_for_sanitised_names():
+    graph = _graph(
+        [{"id": "node-1", "label": "A"}, {"id": "node_1", "label": "B"}],
+        [{"from": "node-1", "to": "node_1"}],
+    )
+    validate_graph(graph)
+    mermaid = render_mermaid(graph)
+    lines = [line.strip() for line in mermaid.splitlines() if line.strip().startswith("node")]
+    node_lines = [line for line in lines if '"A"' in line or '"B"' in line]
+    assert len({line.split("[")[0] for line in node_lines}) == 2
+    edge_line = next(line for line in lines if "-->" in line)
+    source, target = edge_line.split("-->")
+    assert source.strip() != target.strip()
+
+
+# ------------------------------------------------------------ Canvas edge tips
+def test_canvas_undirected_edge_has_no_arrowhead():
+    graph = _graph([{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+                   [{"from": "a", "to": "b", "directed": False}])
+    validate_graph(graph)
+    edge = render_canvas(graph)["edges"][0]
+    assert edge["toEnd"] == "none"
+
+
+def test_canvas_directed_edge_is_explicitly_arrowed():
+    graph = _graph([{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+                   [{"from": "a", "to": "b"}])
+    validate_graph(graph)
+    assert render_canvas(graph)["edges"][0]["toEnd"] == "arrow"
+
+
+# ------------------------------------------------------------- cyclic layouts
+def test_cyclic_graph_uses_grid_without_overlapping_nodes():
+    graph = _graph(
+        [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+        [{"from": "a", "to": "b"}, {"from": "b", "to": "a"}],
+    )
+    validate_graph(graph)
+    canvas = render_canvas(graph)
+    boxes = {(node["x"], node["y"]) for node in canvas["nodes"]}
+    assert len(boxes) == len(graph["nodes"])
+    assert len(canvas["edges"]) == 2
+
+
+def test_cycle_edges_follow_final_geometry_not_topology_rank():
+    graph = _graph(
+        [
+            {"id": "start", "label": "Start"},
+            {"id": "tail", "label": "Tail"},
+            {"id": "a", "label": "A"},
+            {"id": "b", "label": "B"},
+        ],
+        [
+            {"from": "start", "to": "tail"},
+            {"from": "a", "to": "b"},
+            {"from": "b", "to": "a"},
+            {"from": "b", "to": "tail"},
+        ],
+    )
+    validate_graph(graph)
+    canvas = render_canvas(graph)
+    by_id = {node["id"]: node for node in canvas["nodes"]}
+    edges = graph["edges"]
+    for edge, rendered in zip(edges, canvas["edges"]):
+        source = by_id[rendered["fromNode"]]
+        target = by_id[rendered["toNode"]]
+        expected = _expected_side(source, target)
+        assert (rendered["fromSide"], rendered["toSide"]) == expected
+
+
+def test_cyclic_graph_without_coordinates_emits_warning():
+    graph = _graph(
+        [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+        [{"from": "a", "to": "b"}, {"from": "b", "to": "a"}],
+    )
+    warnings = collect_warnings(graph)
+    assert any("环状关系" in item for item in warnings)
+
+
+def test_explicit_coordinates_win_over_grid_fallback():
+    graph = _graph(
+        [
+            {"id": "a", "label": "A", "x": 100, "y": 100},
+            {"id": "b", "label": "B", "x": 2000, "y": 100},
+        ],
+        [{"from": "a", "to": "b"}, {"from": "b", "to": "a"}],
+    )
+    validate_graph(graph)
+    canvas = render_canvas(graph)
+    positions = {
+        node["text"].splitlines()[0].lstrip("# ").strip(): (node["x"], node["y"])
+        for node in canvas["nodes"]
+    }
+    assert positions["A"] == (100, 100)
+    assert positions["B"] == (2000, 100)
+
+
+# ---------------------------------------------------------- schema contract
+@pytest.mark.parametrize("missing_field", ["schema_version", "title"])
+def test_validation_requires_schema_version_and_title(missing_field):
+    graph = {"kind": "mindmap", "root": "r", "nodes": [{"id": "r", "label": "R"}]}
+    graph.pop(missing_field, None)
+    graph["schema_version"] = "1.0" if missing_field != "schema_version" else None
+    graph["title"] = "T" if missing_field != "title" else None
+    with pytest.raises(GraphValidationError):
+        validate_graph(graph)
+
+
+def test_validation_rejects_non_integer_order():
+    graph = {
+        "schema_version": "1.0",
+        "title": "T",
+        "kind": "mindmap",
+        "root": "r",
+        "nodes": [
+            {"id": "r", "label": "R"},
+            {"id": "c", "label": "C", "parent": "r", "order": "2"},
+        ],
+    }
+    with pytest.raises(GraphValidationError, match="order must be an integer"):
+        validate_graph(graph)
+
+
+def test_child_map_reports_mixed_order_explicitly():
+    graph = {
+        "schema_version": "1.0",
+        "title": "T",
+        "kind": "mindmap",
+        "root": "r",
+        "nodes": [
+            {"id": "r", "label": "R"},
+            {"id": "c1", "label": "C1", "parent": "r", "order": 1},
+            {"id": "c2", "label": "C2", "parent": "r", "order": "2"},
+        ],
+    }
+    with pytest.raises(GraphValidationError, match="non-integer order"):
+        child_map(graph)
+
+
+def test_load_graph_reports_validation_error_instead_of_type_error(tmp_path):
+    path = tmp_path / "graph.json"
+    path.write_text(json.dumps({"kind": "process", "nodes": []}), encoding="utf-8")
+    with pytest.raises(Exception) as excinfo:
+        load_graph(path)
+    assert type(excinfo.value).__name__ == "RenderingError"
+
+
+def test_schema_accepts_canvas_colour_as_int_or_digit_string():
+    for colour in (4, "4"):
+        graph = {
+            "schema_version": "1.0",
+            "title": "T",
+            "kind": "mindmap",
+            "root": "r",
+            "nodes": [{"id": "r", "label": "R", "color": colour}],
+        }
+        validate_graph(graph)
+    bad = {
+        "schema_version": "1.0",
+        "title": "T",
+        "kind": "mindmap",
+        "root": "r",
+        "nodes": [{"id": "r", "label": "R", "color": "pink"}],
+    }
+    with pytest.raises(GraphValidationError, match="Canvas colour"):
+        validate_graph(bad)
+
+
+# ------------------------------------------------------------------- escaping
+def test_matrix_renderer_escapes_html_in_labels_and_items():
+    quadrants = [
+        {"id": f"q{index}", "label": '<img src=x onerror=alert(1)>',
+         "position": position, "color": "#1683D8",
+         "items": ["</strong><script>alert(1)</script>"]}
+        for index, position in enumerate(
+            ("top-left", "top-right", "bottom-left", "bottom-right"), 1
+        )
+    ]
+    graph = {"schema_version": "1.0", "title": "esc", "kind": "matrix", "quadrants": quadrants}
+    validate_graph(graph)
+    canvas = render_canvas(graph)
+    text = canvas["nodes"][0]["text"]
+    assert "<img" not in text
+    assert "<script" not in text
+    assert "&lt;img" in text
+
+
+def test_matrix_renderer_rejects_injected_colour():
+    quadrants = [
+        {"id": f"q{index}", "label": "Q", "position": position, "color": "#1683D8",
+         "items": ["item"]}
+        for index, position in enumerate(
+            ("top-left", "top-right", "bottom-left", "bottom-right"), 1
+        )
+    ]
+    quadrants[0]["color"] = "red;} body{background:url(x)"
+    graph = {"schema_version": "1.0", "title": "esc", "kind": "matrix", "quadrants": quadrants}
+    with pytest.raises(GraphValidationError, match="hex colour"):
+        validate_graph(graph)
+
+
+def test_mermaid_escapes_angle_brackets_and_quotes():
+    graph = _graph(
+        [{"id": "a", "label": 'x"] <b>bold</b>'}, {"id": "b", "label": "B"}],
+        [{"from": "a", "to": "b", "label": '"><script>'}],
+    )
+    validate_graph(graph)
+    mermaid = render_mermaid(graph)
+    assert "<b>bold</b>" not in mermaid
+    assert "&lt;b&gt;" in mermaid
+    assert "<script>" not in mermaid
+
+
+def test_mindmap_quotes_structural_parentheses():
+    graph = {
+        "schema_version": "1.0",
+        "title": "T",
+        "kind": "mindmap",
+        "root": "r",
+        "nodes": [
+            {"id": "r", "label": "路线(初版)"},
+            {"id": "c", "label": "构建工具(Maven)", "parent": "r", "order": 1},
+        ],
+    }
+    validate_graph(graph)
+    mermaid = render_mermaid(graph)
+    assert '"构建工具(Maven)"' in mermaid
+    # 根节点位于 root((...)) 内，自身括号必须被中和，不能提前闭合
+    assert "root((路线（初版）))" in mermaid
+
+
+# -------------------------------------------------------------- warnings/MIME
+def test_uncertain_entries_become_pipeline_warnings():
+    graph = {
+        "schema_version": "1.0",
+        "title": "T",
+        "kind": "process",
+        "nodes": [{"id": "a", "label": "A"}],
+        "edges": [],
+        "uncertain": ["右下角批注看不清"],
+    }
+    result = DiagramPipeline(PipelineConfig()).render(graph)
+    assert "右下角批注看不清" in "\n".join(result.warnings)
+
+
+def test_undirected_edges_are_reported_as_warnings():
+    graph = _graph([{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+                   [{"from": "a", "to": "b", "directed": False}])
+    assert any("无向边" in item for item in collect_warnings(graph))
+
+
+def test_mime_type_follows_content_not_extension(tmp_path):
+    source = next((ROOT / "samples").rglob("*.PNG"))
+    disguised = tmp_path / "actually-png.jpg"
+    shutil.copyfile(source, disguised)
+    url = _image_data_url(disguised)
+    assert url.startswith("data:image/png;base64,")
+
+
+# ------------------------------------------------------------------- CLI/plug
+def test_cli_rejects_offset_together_with_auto_stitch():
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(
+            ["run", "a.png", "b.png", "--offset", "1,2", "--auto-stitch"]
+        )
+
+
+def test_registry_rejects_duplicate_extension():
+    with pytest.raises(RendererRegistrationError, match="already used"):
+        register_renderer("drawio", lambda graph: "<mxfile/>", extension=".md")
+    # 被拒绝的注册不得留下半成品条目：改用独立后缀仍可注册
+    register_renderer("drawio", lambda graph: "<mxfile/>", extension=".drawio")
+    unregister_renderer("drawio")
+
+
+def test_registry_still_allows_distinct_extensions():
+    register_renderer("drawio", lambda graph: "<mxfile/>", extension=".drawio")
+    try:
+        assert Path("x.drawio").suffix == ".drawio"
+    finally:
+        unregister_renderer("drawio")
+
+
+# ---------------------------------------------------------------- packaging
+def test_packaged_schema_copy_matches_repository_schema():
+    repo_schema = ROOT / "schemas" / "graph.schema.json"
+    packaged = ROOT / "src" / "img2diagram" / "schemas" / "graph.schema.json"
+    assert packaged.is_file()
+    assert repo_schema.read_text(encoding="utf-8") == packaged.read_text(encoding="utf-8")

@@ -159,7 +159,8 @@ img2diagram render .\samples\swot-flat-management\graph.json --format both --out
 image-to-diagram-pipeline/
 ├── src/img2diagram/
 │   ├── cli.py                 # CLI：merge / extract / render / run
-│   ├── schema.py              # graph.json 校验与层级处理
+│   ├── schema.py              # graph.json 校验、层级处理与图层警告
+│   ├── layout.py              # 绘图坐标规划（拓扑分层 / 环状网格回退）
 │   ├── merge.py               # 手动偏移拼图、可选 ORB 自动对齐
 │   ├── extract.py             # OpenAI-compatible 视觉模型提取
 │   ├── pipeline.py            # 稳定 Python API / 流水线门面
@@ -167,7 +168,8 @@ image-to-diagram-pipeline/
 │   ├── batch.py               # Manifest 批处理
 │   ├── api.py                 # 可选 FastAPI HTTP 适配器
 │   ├── render_canvas.py       # Obsidian Canvas 渲染
-│   └── render_mermaid.py      # Mermaid mindmap / flowchart / matrix 渲染
+│   ├── render_mermaid.py      # Mermaid mindmap / flowchart / matrix 渲染
+│   └── schemas/               # 随包分发的 Graph JSON Schema 副本
 ├── samples/
 │   ├── linux-roadmap/         # 本次两张图的合并学习路线图
 │   ├── spring-mvc/            # 流程图样例
@@ -213,7 +215,7 @@ MIT
 
 ---
 
-## 其他项目调用与已有流程接入（v0.3.0）
+## 其他项目调用与已有流程接入（v0.3.2）
 
 本项目现在提供稳定的公开 Python API、HTTP 服务适配器、批处理 Manifest 和可插拔 Renderer。推荐让业务项目依赖公开接口，而不是复制内部代码。
 

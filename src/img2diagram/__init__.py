@@ -22,7 +22,7 @@ from .registry import (
 )
 from .schema import GraphValidationError, validate_graph
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 
 __all__ = [
     "DiagramPipeline",

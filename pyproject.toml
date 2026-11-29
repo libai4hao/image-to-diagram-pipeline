@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "image-to-diagram-pipeline"
-version = "0.3.1"
+version = "0.3.2"
 description = "Turn screenshots and images into editable Obsidian Canvas or Mermaid diagrams."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -26,6 +26,7 @@ dev = [
   "fastapi>=0.110.0",
   "python-multipart>=0.0.9",
   "requests>=2.31.0",
+  "jsonschema>=4.21.0",
 ]
 api = [
   "fastapi>=0.110.0",
@@ -38,6 +39,10 @@ img2diagram = "img2diagram.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# 语言无关的 Graph JSON Schema 随包分发，跨语言调用方不必回到仓库根目录取文件
+[tool.setuptools.package-data]
+img2diagram = ["schemas/*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

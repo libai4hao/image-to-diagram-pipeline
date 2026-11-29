@@ -2,21 +2,64 @@
 
 from __future__ import annotations
 
+import hashlib
+import html
 import re
 from typing import Any
 
-from .schema import child_map, validate_graph
+from .schema import child_map, safe_hex_color, validate_graph
+
+_MM_CONTROL = re.compile(r"[\r\n]+")
+_MM_STRUCTURAL = re.compile(r"[()\[\]{}|`]")
+_MM_SHAPE_CHARS = str.maketrans({"(": "（", ")": "）", "[": "［", "]": "］", "{": "｛", "}": "｝"})
 
 
-def _mermaid_id(raw: str) -> str:
-    value = re.sub(r"[^A-Za-z0-9_]", "_", raw)
-    if not value or value[0].isdigit():
-        value = "n_" + value
-    return value
+def _escape(text: Any) -> str:
+    """Escape label text so it cannot break out of a Mermaid label."""
+    value = _MM_CONTROL.sub("\n", str(text))
+    value = html.escape(value, quote=True)
+    return value.replace("\n", "<br/>")
 
 
-def _quote(label: str) -> str:
-    return label.replace('"', '\\"').replace("\n", "<br/>")
+def _mindmap_root_label(text: Any) -> str:
+    """The root sits inside ``root((...))``, so its own parens must be neutralised."""
+    return _escape(text).translate(_MM_SHAPE_CHARS)
+
+
+def _mindmap_label(text: Any) -> str:
+    """Quote mindmap text that would otherwise be read as a shape delimiter."""
+    raw = str(text)
+    escaped = _escape(raw)
+    if _MM_STRUCTURAL.search(raw):
+        return f'"{escaped}"'
+    return escaped
+
+
+def _mermaid_ids(graph: dict[str, Any]) -> dict[str, str]:
+    """Map original node ids to collision-free Mermaid ids.
+
+    ``node-1`` and ``node_1`` both sanitise to ``node_1``, so a short hash of the
+    original id is appended whenever the sanitised form is already taken.
+    """
+    mapping: dict[str, str] = {}
+    used: set[str] = set()
+    for node in graph["nodes"]:
+        base = re.sub(r"[^A-Za-z0-9_]", "_", node["id"])
+        if not base:
+            base = "node"
+        if base[0].isdigit():
+            base = "n_" + base
+        candidate = base
+        if candidate in used:
+            digest = hashlib.sha1(node["id"].encode()).hexdigest()[:6]
+            candidate = f"{base}_{digest}"
+            suffix = 1
+            while candidate in used:
+                candidate = f"{base}_{digest}_{suffix}"
+                suffix += 1
+        used.add(candidate)
+        mapping[node["id"]] = candidate
+    return mapping
 
 
 def render_mermaid(graph: dict[str, Any]) -> str:
@@ -43,15 +86,15 @@ def render_mermaid(graph: dict[str, Any]) -> str:
                 for index, item in enumerate(quadrant["items"], 1):
                     label = item if isinstance(item, str) else item["label"]
                     item_lines.append(f"{index}. {label}")
-                card_label = "<b>" + _quote(quadrant["label"]) + "</b>"
+                card_label = "<b>" + _escape(quadrant["label"]) + "</b>"
                 if item_lines:
-                    card_label += "<br/>" + "<br/>".join(_quote(text) for text in item_lines)
+                    card_label += "<br/>" + "<br/>".join(_escape(text) for text in item_lines)
                 lines.append(f'    {positions[position]}["{card_label}"]')
             lines.append("  end")
         for quadrant in graph["quadrants"]:
             qid = positions[quadrant["position"]]
-            fill = quadrant.get("fill", "#F7F7F7")
-            stroke = quadrant.get("color", "#777777")
+            fill = safe_hex_color(quadrant.get("fill"), "#F7F7F7")
+            stroke = safe_hex_color(quadrant.get("color"), "#777777")
             lines.append(f"  style {qid} fill:{fill},stroke:{stroke},color:#202020")
         lines.extend([
             "  style top_row fill:transparent,stroke:transparent",
@@ -63,13 +106,12 @@ def render_mermaid(graph: dict[str, Any]) -> str:
     if graph["kind"] == "mindmap":
         children = child_map(graph)
         root = graph["root"]
-        root_label = _quote(next(n["label"] for n in graph["nodes"] if n["id"] == root))
+        root_label = _mindmap_root_label(next(n["label"] for n in graph["nodes"] if n["id"] == root))
         lines = ["```mermaid", "mindmap", f"  root(({root_label}))"]
 
         def walk(parent_id: str, depth: int) -> None:
             for node in children[parent_id]:
-                label = _quote(node["label"])
-                lines.append("  " * (depth + 1) + label)
+                lines.append("  " * (depth + 1) + _mindmap_label(node["label"]))
                 walk(node["id"], depth + 1)
 
         walk(root, 1)
@@ -79,11 +121,12 @@ def render_mermaid(graph: dict[str, Any]) -> str:
     direction = graph.get("direction", "LR")
     if direction not in {"LR", "RL", "TB", "BT"}:
         direction = "LR"
+    node_ids = _mermaid_ids(graph)
     lines = ["```mermaid", f"flowchart {direction}"]
     for node in graph["nodes"]:
-        node_id = _mermaid_id(node["id"])
+        node_id = node_ids[node["id"]]
         shape = node.get("shape", "rect")
-        label = _quote(node["label"])
+        label = _escape(node["label"])
         if shape == "round":
             lines.append(f'  {node_id}(("{label}"))')
         elif shape == "pill":
@@ -93,11 +136,11 @@ def render_mermaid(graph: dict[str, Any]) -> str:
         else:
             lines.append(f'  {node_id}["{label}"]')
     for edge in graph.get("edges", []):
-        source = _mermaid_id(edge["from"])
-        target = _mermaid_id(edge["to"])
+        source = node_ids[edge["from"]]
+        target = node_ids[edge["to"]]
         label = edge.get("label")
         if label:
-            lines.append(f'  {source} -->|"{_quote(label)}"| {target}')
+            lines.append(f'  {source} -->|"{_escape(label)}"| {target}')
         elif edge.get("directed", True):
             lines.append(f"  {source} --> {target}")
         else:

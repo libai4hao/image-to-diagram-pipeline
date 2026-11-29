@@ -17,7 +17,7 @@ from typing import Any
 from .extract import extract_graph
 from .merge import merge_pair
 from .registry import get_renderer, list_renderers
-from .schema import validate_graph
+from .schema import has_cycle, validate_graph
 
 SUPPORTED_KINDS = frozenset({"auto", "mindmap", "process", "graph", "matrix"})
 
@@ -93,6 +93,21 @@ def _slug(value: str) -> str:
     return slug or "diagram"
 
 
+def collect_warnings(graph: Mapping[str, Any]) -> list[str]:
+    """Turn extraction uncertainties and layout compromises into user-visible warnings."""
+    warnings: list[str] = []
+    for item in graph.get("uncertain") or []:
+        warnings.append(f"未确认内容：{item}")
+    if graph.get("kind") in {"process", "graph"}:
+        undirected = [edge for edge in graph.get("edges", []) if not edge.get("directed", True)]
+        if undirected:
+            warnings.append(f"{len(undirected)} 条无向边按无箭头连接渲染")
+        no_coords = all(node.get("x") is None and node.get("y") is None for node in graph.get("nodes", []))
+        if has_cycle(dict(graph)) and no_coords:
+            warnings.append("检测到环状关系且缺少坐标，已改用网格布局，连线方向为估算结果")
+    return warnings
+
+
 def load_graph(path: str | Path) -> dict[str, Any]:
     """Load and validate a graph JSON file."""
     graph_path = Path(path)
@@ -104,7 +119,7 @@ def load_graph(path: str | Path) -> dict[str, Any]:
         raise InputError(f"Unable to read graph JSON '{graph_path}': {exc}") from exc
     try:
         return validate_graph(graph)
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         raise RenderingError(str(exc)) from exc
 
 
@@ -112,7 +127,7 @@ def save_graph(graph: Mapping[str, Any], path: str | Path) -> Path:
     """Validate and write the canonical graph JSON document."""
     try:
         validated = validate_graph(dict(graph))
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         raise RenderingError(str(exc)) from exc
     destination = Path(path)
     try:
@@ -215,7 +230,12 @@ class DiagramPipeline:
                     paths[artifact_format] = str(path.resolve())
             except OSError as exc:
                 raise RenderingError(f"Unable to write rendered artifacts to '{destination}': {exc}") from exc
-        return PipelineResult(graph=dict(graph), artifacts=artifacts, output_paths=paths)
+        return PipelineResult(
+            graph=dict(graph),
+            artifacts=artifacts,
+            output_paths=paths,
+            warnings=collect_warnings(graph),
+        )
 
     def run(
         self,

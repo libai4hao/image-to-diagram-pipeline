@@ -1,42 +1,192 @@
-"""Minimal graph schema helpers used by extractors and renderers."""
+"""Minimal graph schema helpers used by extractors and renderers.
+
+The runtime validator mirrors ``schemas/graph.schema.json`` for the fields the
+pipeline actually consumes, and additionally enforces the reference rules that
+JSON Schema cannot express (parent existence, parent cycles, edge endpoints,
+unique matrix positions).
+"""
 
 from __future__ import annotations
 
+import re
 from typing import Any
+
+SCHEMA_VERSION = "1.0"
+KINDS = frozenset({"mindmap", "process", "graph", "matrix"})
+SHAPES = frozenset({"rect", "round", "pill", "diamond"})
+DIRECTIONS = frozenset({"LR", "RL", "TB", "BT"})
+MATRIX_TYPES = frozenset({"generic", "swot"})
+MATRIX_POSITIONS = frozenset({"top-left", "top-right", "bottom-left", "bottom-right"})
+
+_HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?")
+_CANVAS_COLOR = re.compile(r"[1-6]")
 
 
 class GraphValidationError(ValueError):
     """Raised when a graph document does not match the expected schema."""
 
 
+def safe_hex_color(value: Any, fallback: str) -> str:
+    """Return ``value`` when it is a plain hex colour, otherwise ``fallback``.
+
+    Renderers interpolate colours straight into CSS, so arbitrary strings must
+    never reach the output.
+    """
+    if isinstance(value, str) and _HEX_COLOR.fullmatch(value.strip()):
+        return value.strip()
+    return fallback
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_blank_text(value: Any) -> bool:
+    return not isinstance(value, str) or not value.strip()
+
+
+def _valid_canvas_color(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return 1 <= value <= 6
+    return isinstance(value, str) and bool(_CANVAS_COLOR.fullmatch(value.strip()))
+
+
+def _validate_node(index: int, node: Any, seen_ids: set[str]) -> None:
+    if not isinstance(node, dict):
+        raise GraphValidationError(f"nodes[{index}] must be an object")
+    node_id = node.get("id")
+    if _is_blank_text(node_id):
+        raise GraphValidationError(f"nodes[{index}].id must be a non-empty string")
+    if node_id in seen_ids:
+        raise GraphValidationError(f"Duplicate node id: {node_id}")
+    seen_ids.add(node_id)
+    if _is_blank_text(node.get("label")):
+        raise GraphValidationError(f"nodes[{index}].label must be a non-empty string")
+    parent = node.get("parent")
+    if parent is not None and _is_blank_text(parent):
+        raise GraphValidationError(f"nodes[{index}].parent must be a string or null")
+    if "order" in node:
+        order = node["order"]
+        if not isinstance(order, int) or isinstance(order, bool):
+            raise GraphValidationError(f"nodes[{index}].order must be an integer")
+    description = node.get("description")
+    if description is not None and not isinstance(description, str):
+        raise GraphValidationError(f"nodes[{index}].description must be a string")
+    shape = node.get("shape")
+    if shape is not None and shape not in SHAPES:
+        raise GraphValidationError(f"nodes[{index}].shape must be one of {sorted(SHAPES)}")
+    color = node.get("color")
+    if color is not None and not _valid_canvas_color(color):
+        raise GraphValidationError(f"nodes[{index}].color must be a Canvas colour 1-6")
+    for field in ("x", "y"):
+        value = node.get(field)
+        if value is not None and not _is_number(value):
+            raise GraphValidationError(f"nodes[{index}].{field} must be a number")
+    for field in ("width", "height"):
+        value = node.get(field)
+        if value is not None and (not _is_number(value) or value <= 0):
+            raise GraphValidationError(f"nodes[{index}].{field} must be a positive number")
+
+
+def _validate_edge(index: int, edge: Any, ids: set[str]) -> None:
+    if not isinstance(edge, dict):
+        raise GraphValidationError(f"edges[{index}] must be an object")
+    if _is_blank_text(edge.get("from")) or _is_blank_text(edge.get("to")):
+        raise GraphValidationError(f"edges[{index}].from/to must be non-empty strings")
+    if edge.get("from") not in ids or edge.get("to") not in ids:
+        raise GraphValidationError(f"edges[{index}] must reference existing node ids")
+    label = edge.get("label")
+    if label is not None and not isinstance(label, str):
+        raise GraphValidationError(f"edges[{index}].label must be a string")
+    directed = edge.get("directed")
+    if directed is not None and not isinstance(directed, bool):
+        raise GraphValidationError(f"edges[{index}].directed must be a boolean")
+    color = edge.get("color")
+    if color is not None and not isinstance(color, str):
+        raise GraphValidationError(f"edges[{index}].color must be a string")
+
+
+def _validate_quadrant(index: int, quadrant: Any, seen_ids: set[str], seen_positions: set[str]) -> None:
+    if not isinstance(quadrant, dict):
+        raise GraphValidationError(f"quadrants[{index}] must be an object")
+    quadrant_id = quadrant.get("id")
+    if _is_blank_text(quadrant_id):
+        raise GraphValidationError(f"quadrants[{index}].id must be a non-empty string")
+    if quadrant_id in seen_ids:
+        raise GraphValidationError(f"Duplicate quadrant id: {quadrant_id}")
+    seen_ids.add(quadrant_id)
+    if _is_blank_text(quadrant.get("label")):
+        raise GraphValidationError(f"quadrants[{index}].label must be a non-empty string")
+    position = quadrant.get("position")
+    if position not in MATRIX_POSITIONS:
+        raise GraphValidationError(
+            f"quadrants[{index}].position must be one of {sorted(MATRIX_POSITIONS)}"
+        )
+    if position in seen_positions:
+        raise GraphValidationError(f"Duplicate matrix position: {position}")
+    seen_positions.add(position)
+    for field in ("color", "fill"):
+        value = quadrant.get(field)
+        if value is not None and safe_hex_color(value, "") == "":
+            raise GraphValidationError(f"quadrants[{index}].{field} must be a hex colour")
+    items = quadrant.get("items")
+    if not isinstance(items, list):
+        raise GraphValidationError(f"quadrants[{index}].items must be an array")
+    for item_index, item in enumerate(items):
+        if isinstance(item, str):
+            if not item.strip():
+                raise GraphValidationError(
+                    f"quadrants[{index}].items[{item_index}] must not be empty"
+                )
+        elif isinstance(item, dict):
+            if _is_blank_text(item.get("label")):
+                raise GraphValidationError(
+                    f"quadrants[{index}].items[{item_index}].label must be a non-empty string"
+                )
+        else:
+            raise GraphValidationError(
+                f"quadrants[{index}].items[{item_index}] must be a string or object"
+            )
+
+
 def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(graph, dict):
         raise GraphValidationError("Graph root must be a JSON object")
+    if graph.get("schema_version") != SCHEMA_VERSION:
+        raise GraphValidationError(
+            f"schema_version must be {SCHEMA_VERSION!r}, got {graph.get('schema_version')!r}"
+        )
+    if _is_blank_text(graph.get("title")):
+        raise GraphValidationError("title must be a non-empty string")
     kind = graph.get("kind")
-    if kind not in {"mindmap", "process", "graph", "matrix"}:
+    if kind not in KINDS:
         raise GraphValidationError("kind must be one of: mindmap, process, graph, matrix")
+    direction = graph.get("direction")
+    if direction is not None and direction not in DIRECTIONS:
+        raise GraphValidationError(f"direction must be one of {sorted(DIRECTIONS)}")
+    uncertain = graph.get("uncertain")
+    if uncertain is not None:
+        if not isinstance(uncertain, list):
+            raise GraphValidationError("uncertain must be an array of strings")
+        for index, item in enumerate(uncertain):
+            if _is_blank_text(item):
+                raise GraphValidationError(f"uncertain[{index}] must be a non-empty string")
+
     nodes = graph.get("nodes", [])
     ids: set[str] = set()
     if kind != "matrix":
         if not isinstance(nodes, list) or not nodes:
             raise GraphValidationError("nodes must be a non-empty array")
         for index, node in enumerate(nodes):
-            if not isinstance(node, dict):
-                raise GraphValidationError(f"nodes[{index}] must be an object")
-            node_id = node.get("id")
-            label = node.get("label")
-            if not isinstance(node_id, str) or not node_id.strip():
-                raise GraphValidationError(f"nodes[{index}].id must be a non-empty string")
-            if node_id in ids:
-                raise GraphValidationError(f"Duplicate node id: {node_id}")
-            ids.add(node_id)
-            if not isinstance(label, str) or not label.strip():
-                raise GraphValidationError(f"nodes[{index}].label must be a non-empty string")
+            _validate_node(index, node, ids)
+
     if kind == "mindmap":
+        by_id = {node["id"]: node for node in nodes}
         root_id = graph.get("root")
         if root_id not in ids:
             raise GraphValidationError("mindmap.root must reference an existing node")
-        by_id = {n["id"]: n for n in nodes}
         for node in nodes:
             parent = node.get("parent")
             if node["id"] == root_id:
@@ -46,7 +196,6 @@ def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
                 raise GraphValidationError(
                     f"Mindmap node {node['id']} has missing parent {parent!r}"
                 )
-            # Walk parents to guard against cycles.
             seen = {node["id"]}
             cursor = parent
             while cursor is not None:
@@ -56,7 +205,7 @@ def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
                 cursor = by_id[cursor].get("parent")
     elif kind == "matrix":
         matrix_type = graph.get("matrix_type", "generic")
-        if matrix_type not in {"generic", "swot"}:
+        if matrix_type not in MATRIX_TYPES:
             raise GraphValidationError("matrix_type must be generic or swot")
         quadrants = graph.get("quadrants")
         if not isinstance(quadrants, list) or not quadrants:
@@ -66,61 +215,19 @@ def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
             raise GraphValidationError("matrix must be an object with rows and columns")
         if matrix_layout.get("rows", 2) != 2 or matrix_layout.get("columns", 2) != 2:
             raise GraphValidationError("current matrix renderer supports 2 rows and 2 columns")
-        allowed_positions = {"top-left", "top-right", "bottom-left", "bottom-right"}
+        seen_quadrants: set[str] = set()
         seen_positions: set[str] = set()
-        seen_ids: set[str] = set()
         for index, quadrant in enumerate(quadrants):
-            if not isinstance(quadrant, dict):
-                raise GraphValidationError(f"quadrants[{index}] must be an object")
-            quadrant_id = quadrant.get("id")
-            label = quadrant.get("label")
-            position = quadrant.get("position")
-            items = quadrant.get("items")
-            if not isinstance(quadrant_id, str) or not quadrant_id.strip():
-                raise GraphValidationError(f"quadrants[{index}].id must be a non-empty string")
-            if quadrant_id in seen_ids:
-                raise GraphValidationError(f"Duplicate quadrant id: {quadrant_id}")
-            seen_ids.add(quadrant_id)
-            if not isinstance(label, str) or not label.strip():
-                raise GraphValidationError(f"quadrants[{index}].label must be a non-empty string")
-            if position not in allowed_positions:
-                raise GraphValidationError(
-                    f"quadrants[{index}].position must be one of {sorted(allowed_positions)}"
-                )
-            if position in seen_positions:
-                raise GraphValidationError(f"Duplicate matrix position: {position}")
-            seen_positions.add(position)
-            if not isinstance(items, list):
-                raise GraphValidationError(f"quadrants[{index}].items must be an array")
-            for item_index, item in enumerate(items):
-                if isinstance(item, str):
-                    if not item.strip():
-                        raise GraphValidationError(
-                            f"quadrants[{index}].items[{item_index}] must not be empty"
-                        )
-                elif isinstance(item, dict):
-                    if not isinstance(item.get("label"), str) or not item["label"].strip():
-                        raise GraphValidationError(
-                            f"quadrants[{index}].items[{item_index}].label must be a non-empty string"
-                        )
-                else:
-                    raise GraphValidationError(
-                        f"quadrants[{index}].items[{item_index}] must be a string or object"
-                    )
-        if seen_positions != allowed_positions:
-            missing = sorted(allowed_positions - seen_positions)
+            _validate_quadrant(index, quadrant, seen_quadrants, seen_positions)
+        if seen_positions != MATRIX_POSITIONS:
+            missing = sorted(MATRIX_POSITIONS - seen_positions)
             raise GraphValidationError(f"matrix must define all four quadrants; missing: {missing}")
     else:
-        edges = graph.get("edges", [])
+        edges = graph.get("edges")
         if not isinstance(edges, list):
             raise GraphValidationError("edges must be an array")
         for index, edge in enumerate(edges):
-            if not isinstance(edge, dict):
-                raise GraphValidationError(f"edges[{index}] must be an object")
-            if edge.get("from") not in ids or edge.get("to") not in ids:
-                raise GraphValidationError(
-                    f"edges[{index}] must reference existing node ids"
-                )
+            _validate_edge(index, edge, ids)
     return graph
 
 
@@ -131,5 +238,41 @@ def child_map(graph: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
         if parent is not None:
             children[parent].append(node)
     for items in children.values():
-        items.sort(key=lambda item: item.get("order", 0))
+        try:
+            items.sort(key=_order_key)
+        except GraphValidationError:
+            raise
+        except TypeError as exc:  # pragma: no cover - defensive: mixed order types
+            raise GraphValidationError(f"cannot sort siblings by order: {exc}") from exc
     return children
+
+
+def _order_key(node: dict[str, Any]) -> int:
+    order = node.get("order", 0)
+    if not isinstance(order, int) or isinstance(order, bool):
+        raise GraphValidationError(
+            f"node {node.get('id')!r} has non-integer order: {order!r}"
+        )
+    return order
+
+
+def has_cycle(graph: dict[str, Any]) -> bool:
+    """Return True when process/graph edges form at least one cycle."""
+    if graph.get("kind") not in {"process", "graph"}:
+        return False
+    node_ids = {node["id"] for node in graph.get("nodes", [])}
+    outgoing: dict[str, list[str]] = {node_id: [] for node_id in node_ids}
+    incoming: dict[str, int] = {node_id: 0 for node_id in node_ids}
+    for edge in graph.get("edges", []):
+        outgoing[edge["from"]].append(edge["to"])
+        incoming[edge["to"]] += 1
+    queue = [node_id for node_id, degree in incoming.items() if degree == 0]
+    resolved = 0
+    while queue:
+        node_id = queue.pop()
+        resolved += 1
+        for target in outgoing[node_id]:
+            incoming[target] -= 1
+            if incoming[target] == 0:
+                queue.append(target)
+    return resolved != len(node_ids)

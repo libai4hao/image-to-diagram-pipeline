@@ -108,6 +108,7 @@
       "fromSide": "top",
       "toNode": "node-23f36817fc76",
       "toSide": "bottom",
+      "toEnd": "arrow",
       "color": "6"
     },
     {
@@ -116,6 +117,7 @@
       "fromSide": "top",
       "toNode": "node-b0f532a2e833",
       "toSide": "bottom",
+      "toEnd": "arrow",
       "color": "5"
     },
     {
@@ -124,6 +126,7 @@
       "fromSide": "left",
       "toNode": "node-a0468cca0c7c",
       "toSide": "right",
+      "toEnd": "arrow",
       "color": "3"
     },
     {
@@ -132,6 +135,7 @@
       "fromSide": "right",
       "toNode": "node-a26bbcdc5f3b",
       "toSide": "left",
+      "toEnd": "arrow",
       "color": "5"
     },
     {
@@ -140,6 +144,7 @@
       "fromSide": "left",
       "toNode": "node-7ee76f8f0304",
       "toSide": "right",
+      "toEnd": "arrow",
       "color": "4"
     },
     {
@@ -148,6 +153,7 @@
       "fromSide": "right",
       "toNode": "node-28d0f6688906",
       "toSide": "left",
+      "toEnd": "arrow",
       "color": "3"
     },
     {
@@ -156,6 +162,7 @@
       "fromSide": "bottom",
       "toNode": "node-07381f9b0d6f",
       "toSide": "top",
+      "toEnd": "arrow",
       "color": "4"
     },
     {
@@ -164,6 +171,7 @@
       "fromSide": "bottom",
       "toNode": "node-17b7f074f3ca",
       "toSide": "top",
+      "toEnd": "arrow",
       "color": "2"
     },
     {
@@ -172,6 +180,7 @@
       "fromSide": "bottom",
       "toNode": "node-52d0f63aea15",
       "toSide": "top",
+      "toEnd": "arrow",
       "color": "1"
     }
   ]

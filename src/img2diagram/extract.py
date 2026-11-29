@@ -40,10 +40,13 @@ def _image_data_url(path: Path) -> str:
         raise ValueError(f"Input image exceeds the 50 MiB per-file limit: {path}")
     try:
         with Image.open(path) as image:
+            image_format = image.format
             image.verify()
     except (UnidentifiedImageError, OSError) as exc:
         raise ValueError(f"Input is not a supported readable raster image: {path}") from exc
-    mime = mimetypes.guess_type(path.name)[0] or "image/png"
+    # Trust the decoded raster format over the file extension: a PNG renamed to
+    # .jpg must not be advertised to the model as image/jpeg.
+    mime = Image.MIME.get(image_format or "") or mimetypes.guess_type(path.name)[0] or "image/png"
     encoded = base64.b64encode(path.read_bytes()).decode("ascii")
     return f"data:{mime};base64,{encoded}"
 

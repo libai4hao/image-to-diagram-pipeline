@@ -24,7 +24,7 @@ python -m pip install "image-to-diagram-pipeline[extract]"
 从 Git 仓库安装（将组织和仓库地址替换为实际地址）：
 
 ```powershell
-python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.3.1"
+python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.3.2"
 ```
 
 也可以使用 Git submodule，将本仓库固定到某个 tag 或 commit，再执行 `pip install -e ./vendor/image-to-diagram-pipeline`。
@@ -125,7 +125,7 @@ img2diagram serve --host 127.0.0.1 --port 8765
 }
 ```
 
-响应：`{"graph": {...}, "artifacts": {"canvas": "...", "mermaid": "..."}}`
+响应：`{"graph": {...}, "artifacts": {"canvas": "...", "mermaid": "..."}, "warnings": ["..."]}`
 
 ### 上传图片：`POST /v1/diagrams/convert`
 
@@ -136,7 +136,7 @@ img2diagram serve --host 127.0.0.1 --port 8765
 - `kind`：`auto`、`process`、`mindmap`、`graph` 或 `matrix`
 - `formats`：逗号分隔的 `canvas,mermaid`
 
-响应包含 `graph` 和各格式 artifact 文本。调用方负责将结果写到自己的存储。
+响应包含 `graph`、各格式 artifact 文本和 `warnings`。视觉模型调用是同步阻塞的，路由内通过 `run_in_threadpool` 交给线程池执行，避免并发请求互相堵住事件循环；调用方负责将结果写到自己的存储。
 
 **安全边界：** 默认只绑定 `127.0.0.1`。不要直接把无认证服务暴露到公网；远程部署前应增加身份认证、访问控制、请求体限制、速率限制和 HTTPS。视觉模型 API Key 只放在服务端环境变量，不能由浏览器或客户端传入。
 

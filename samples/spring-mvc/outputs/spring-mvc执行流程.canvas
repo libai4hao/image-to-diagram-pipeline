@@ -72,6 +72,7 @@
       "fromSide": "right",
       "toNode": "node-24e5eca0dd37",
       "toSide": "left",
+      "toEnd": "arrow",
       "label": "1. HTTP请求"
     },
     {
@@ -80,6 +81,7 @@
       "fromSide": "right",
       "toNode": "node-c22d5cf74c3f",
       "toSide": "left",
+      "toEnd": "arrow",
       "label": "2. 请求查找Handler"
     },
     {
@@ -88,6 +90,7 @@
       "fromSide": "left",
       "toNode": "node-24e5eca0dd37",
       "toSide": "right",
+      "toEnd": "arrow",
       "label": "3. 返回一个执行链"
     },
     {
@@ -96,6 +99,7 @@
       "fromSide": "bottom",
       "toNode": "node-3fe1f5426991",
       "toSide": "top",
+      "toEnd": "arrow",
       "label": "4. 请求适配器"
     },
     {
@@ -104,6 +108,7 @@
       "fromSide": "right",
       "toNode": "node-cf57bc1c2bfb",
       "toSide": "left",
+      "toEnd": "arrow",
       "label": "5. 执行Handler"
     },
     {
@@ -112,6 +117,7 @@
       "fromSide": "left",
       "toNode": "node-3fe1f5426991",
       "toSide": "right",
+      "toEnd": "arrow",
       "label": "6. 返回ModelAndView"
     },
     {
@@ -120,6 +126,7 @@
       "fromSide": "top",
       "toNode": "node-24e5eca0dd37",
       "toSide": "bottom",
+      "toEnd": "arrow",
       "label": "7. 返回ModelAndView"
     },
     {
@@ -128,6 +135,7 @@
       "fromSide": "top",
       "toNode": "node-eb49b4dab752",
       "toSide": "bottom",
+      "toEnd": "arrow",
       "label": "8. 请求视图解析器"
     },
     {
@@ -136,6 +144,7 @@
       "fromSide": "bottom",
       "toNode": "node-24e5eca0dd37",
       "toSide": "top",
+      "toEnd": "arrow",
       "label": "9. 返回View"
     },
     {
@@ -144,6 +153,7 @@
       "fromSide": "left",
       "toNode": "node-5be7a2d85225",
       "toSide": "right",
+      "toEnd": "arrow",
       "label": "10. 视图渲染"
     },
     {
@@ -152,6 +162,7 @@
       "fromSide": "top",
       "toNode": "node-3813eb295cc8",
       "toSide": "bottom",
+      "toEnd": "arrow",
       "label": "11. HTTP响应"
     }
   ]

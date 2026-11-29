@@ -58,6 +58,13 @@ def register_renderer(
         raise RendererRegistrationError("extension must be a simple suffix beginning with '.'")
     if key in _RENDERERS and not replace:
         raise RendererRegistrationError(f"Renderer already registered: {key}")
+    for existing in _RENDERERS.values():
+        if existing.name == key:
+            continue
+        if existing.extension.lower() == suffix.lower():
+            raise RendererRegistrationError(
+                f"Extension '{suffix}' is already used by renderer '{existing.name}'"
+            )
     _RENDERERS[key] = RendererSpec(key, suffix, renderer, builtin=False)
 
 

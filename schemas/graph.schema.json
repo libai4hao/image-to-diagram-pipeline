@@ -47,7 +47,13 @@
         "order": {"type": "integer"},
         "description": {"type": "string"},
         "shape": {"enum": ["rect", "round", "pill", "diamond"]},
-        "color": {"type": ["string", "integer"]},
+        "color": {
+          "description": "Obsidian Canvas colour index 1-6",
+          "oneOf": [
+            {"type": "integer", "minimum": 1, "maximum": 6},
+            {"type": "string", "pattern": "^[1-6]$"}
+          ]
+        },
         "x": {"type": "number"},
         "y": {"type": "number"},
         "width": {"type": "number", "exclusiveMinimum": 0},
@@ -74,8 +80,8 @@
         "id": {"type": "string", "minLength": 1},
         "label": {"type": "string", "minLength": 1},
         "position": {"enum": ["top-left", "top-right", "bottom-left", "bottom-right"]},
-        "color": {"type": "string"},
-        "fill": {"type": "string"},
+        "color": {"type": "string", "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"},
+        "fill": {"type": "string", "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"},
         "items": {"type": "array", "items": {"oneOf": [{"type": "string"}, {"type": "object", "required": ["label"], "properties": {"label": {"type": "string"}}, "additionalProperties": true}]}}
       },
       "additionalProperties": true

@@ -7,11 +7,18 @@ application only on a trusted network or behind an authenticated reverse proxy.
 import os
 import secrets
 import tempfile
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .pipeline import DiagramPipeline, PipelineConfig, PipelineError, render_graph
+from .pipeline import (
+    DiagramPipeline,
+    PipelineConfig,
+    PipelineError,
+    collect_warnings,
+    render_graph,
+)
 
 
 def create_app(
@@ -25,6 +32,7 @@ def create_app(
     """
     try:
         from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+        from starlette.concurrency import run_in_threadpool
         from starlette.responses import JSONResponse
     except ImportError as exc:  # pragma: no cover - depends on optional extra
         raise RuntimeError("HTTP API requires the optional dependency: pip install .[api]") from exc
@@ -54,7 +62,7 @@ def create_app(
         formats = payload.get("formats", ["canvas", "mermaid"])
         try:
             artifacts = render_graph(graph, formats)
-            return {"graph": graph, "artifacts": artifacts}
+            return {"graph": graph, "artifacts": artifacts, "warnings": collect_warnings(graph)}
         except Exception as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -87,9 +95,18 @@ def create_app(
                     path.write_bytes(content)
                     paths.append(path)
                 selected = [item.strip() for item in formats.split(",") if item.strip()]
-                graph = engine.extract(paths, title=title, kind=kind)
-                artifacts = engine.render(graph, formats=selected).artifacts
-                return {"graph": graph, "artifacts": artifacts}
+                # 模型请求是同步阻塞调用；放进线程池，避免卡住事件循环
+                graph = await run_in_threadpool(
+                    partial(engine.extract, paths, title=title, kind=kind)
+                )
+                rendered = await run_in_threadpool(
+                    partial(engine.render, graph, formats=selected)
+                )
+                return {
+                    "graph": graph,
+                    "artifacts": rendered.artifacts,
+                    "warnings": rendered.warnings,
+                }
         except HTTPException:
             raise
         except PipelineError as exc:

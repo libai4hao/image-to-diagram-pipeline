@@ -46,7 +46,21 @@
 
 ## 通用关系图
 
-`kind` 为 `graph`，使用与流程图相同的 nodes/edges 结构；单条边可设置 `directed: false` 表示无向关系。
+`kind` 为 `graph`，使用与流程图相同的 nodes/edges 结构；单条边可设置 `directed: false` 表示无向关系。无向边在 Mermaid 中输出 `---`，在 Canvas 中显式写 `toEnd: "none"`（Canvas 默认是箭头，必须显式取消）；有向边显式写 `toEnd: "arrow"`。
+
+环状关系（例如 A → B → A）无法用拓扑分层表达：有坐标时按坐标摆放，无坐标时改用网格布局，并把「布局为估算」写入 `PipelineResult.warnings`。连线附着方向始终由最终坐标决定，与拓扑层级无关。
+
+## 必填字段与校验分工
+
+`validate_graph()` 与 JSON Schema 共同要求：
+
+- `schema_version` 必须等于 `"1.0"`，`title` 必须非空，`kind` 必须是四种之一。
+- `nodes[].id` / `label` 非空且唯一；`order` 必须是整数；`x`/`y` 为数值，`width`/`height` 为正数；`shape` 只能取 `rect`、`round`、`pill`、`diamond`；`color` 只接受 Canvas 颜色编号 1–6（整数或数字字符串）。
+- `edges[].from` / `to` 必须引用已有节点；`directed` 必须是布尔值；`label` 必须是字符串。
+- 象限 `color` / `fill` 必须是十六进制颜色（`#RGB` 或 `#RRGGBB`）；四个 `position` 必须齐全且不重复。
+- `uncertain` 必须是非空字符串数组。
+
+任一字段类型不符都统一抛 `GraphValidationError`，不会让内部 `TypeError` 泄漏到调用方。
 
 ## 来源信息
 
@@ -78,4 +92,10 @@ Canvas 使用四张固定坐标卡片保持 2×2 空间关系；Mermaid 使用�
 
 ## 跨语言合同与校验
 
-仓库提供 [JSON Schema 1.0](../schemas/graph.schema.json)，可供 Node.js、Java、.NET 等调用方在提交 graph JSON 前进行字段级校验。Python 侧的 `validate_graph()` 还会检查 JSON Schema 难以表达的引用关系，例如 mindmap 的 parent 必须存在、不得形成环，process/graph 的边必须引用已有节点，以及 matrix 四个象限的位置必须齐全且不重复。两层校验建议同时使用。
+仓库提供 [JSON Schema 1.0](../schemas/graph.schema.json)，可供 Node.js、Java、.NET 等调用方在提交 graph JSON 前进行字段级校验。同一份文件也随 wheel 分发在 `img2diagram/schemas/graph.schema.json`，安装后可直接取用，不必回到仓库根目录；测试会比对两份内容，防止漂移。
+
+Python 侧的 `validate_graph()` 还会检查 JSON Schema 难以表达的引用关系，例如 mindmap 的 parent 必须存在、不得形成环，process/graph 的边必须引用已有节点，以及 matrix 四个象限的位置必须齐全且不重复。两层校验建议同时使用。
+
+## 提取不确定性与警告
+
+视觉模型把无法确认的文字写入 `uncertain`。渲染时这些内容不会凭空消失：`PipelineResult.warnings` 会带上「未确认内容：…」，CLI 在 stderr 打印 `WARN:`，HTTP 响应与批处理报告也包含 `warnings` 字段。用户看到的图表因此不会显得「比原图更完整」。
