@@ -96,30 +96,40 @@ def _crossing_order(
     succs: dict[str, list[str]],
     passes: int = 4,
 ) -> dict[int, list[str]]:
-    """Barycenter sweeps; stable ties keep the result deterministic."""
+    """Barycenter sweeps; stable ties keep the result deterministic.
+
+    Neighbour positions are normalised to ``[0, 1]`` per layer before averaging.
+    Long edges skip layers, so a node's predecessors can sit on different
+    levels; comparing raw indices would treat "2nd of 3" and "2nd of 40" as the
+    same position and pull the ordering towards whatever layer happens to be
+    shortest.
+    """
     order = {level: list(items) for level, items in layers.items()}
     max_level = max(order, default=0)
 
-    def sweep(levels: list[int], neighbours: dict[str, list[str]], ref: dict[str, list[str]]):
+    def sweep(levels: list[int], neighbours: dict[str, list[str]]) -> None:
         for level in levels:
             positions = {node: i for i, node in enumerate(order[level])}
-            ref_index: dict[str, int] = {}
+            span = max(len(order[level]) - 1, 1)
+            normalised: dict[str, float] = {}
             for other, nodes in order.items():
-                if other != level:
-                    ref_index.update({node: i for i, node in enumerate(nodes)})
+                if other == level:
+                    continue
+                other_span = max(len(nodes) - 1, 1)
+                normalised.update({node: index / other_span for index, node in enumerate(nodes)})
             bary: dict[str, float] = {}
             for node in order[level]:
-                refs = [ref_index[n] for n in neighbours[node] if n in ref_index]
-                bary[node] = sum(refs) / len(refs) if refs else positions[node]
+                refs = [normalised[n] for n in neighbours[node] if n in normalised]
+                bary[node] = sum(refs) / len(refs) if refs else positions[node] / span
             order[level].sort(key=lambda n: (bary[n], positions[n]))
 
     down = list(range(1, max_level + 1))
     up = list(range(max_level - 1, -1, -1))
     for step in range(passes):
         if step % 2 == 0:
-            sweep(down, preds, succs)
+            sweep(down, preds)
         else:
-            sweep(up, succs, preds)
+            sweep(up, succs)
     return order
 
 
