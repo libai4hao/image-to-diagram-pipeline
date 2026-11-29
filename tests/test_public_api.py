@@ -117,3 +117,42 @@ def test_version_matches_pyproject():
 
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert img2diagram.__version__ == pyproject["project"]["version"]
+
+
+def test_render_plans_the_layout_once(monkeypatch):
+    """布局只算一次：渲染与告警必须共用同一份 plan。"""
+    calls = []
+    real_layout = pipeline_module.layout
+
+    def counting_layout(graph, options=None, measurer=None):
+        calls.append(graph.get("title"))
+        return real_layout(graph, options, measurer)
+
+    monkeypatch.setattr(pipeline_module, "layout", counting_layout)
+    graph = load_graph(SPRING_GRAPH)
+
+    result = DiagramPipeline().render(graph, formats=("canvas", "mermaid"))
+    assert len(calls) == 1
+    assert set(result.output_paths) == set()
+
+
+def test_render_warnings_come_from_the_shared_plan():
+    graph = load_graph(ROOT / "samples/spring-mvc/graph.json")
+    result = DiagramPipeline().render(graph, formats=("canvas",))
+    from img2diagram.layout import layout
+    from img2diagram.pipeline import collect_warnings
+
+    assert result.warnings == collect_warnings(graph, plan=layout(graph))
+
+
+def test_render_graph_rejects_a_plan_from_another_graph():
+    from img2diagram import RenderingError, layout, render_graph
+
+    graph = load_graph(SPRING_GRAPH)
+    other = {
+        "schema_version": "1.0", "title": "other", "kind": "process",
+        "nodes": [{"id": "x", "label": "X"}, {"id": "y", "label": "Y"}],
+        "edges": [{"from": "x", "to": "y"}],
+    }
+    with pytest.raises(RenderingError, match="does not belong to this graph"):
+        render_graph(graph, ("canvas",), plan=layout(other))

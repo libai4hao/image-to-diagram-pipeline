@@ -745,3 +745,57 @@ def test_packaged_schema_copy_matches_repository_schema():
     packaged = ROOT / "src" / "img2diagram" / "schemas" / "graph.schema.json"
     assert packaged.is_file()
     assert repo_schema.read_text(encoding="utf-8") == packaged.read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------- format list handling
+def test_normalise_formats_accepts_comma_separated_string():
+    from img2diagram.pipeline import normalise_formats
+
+    assert normalise_formats("canvas,mermaid") == ("canvas", "mermaid")
+    assert normalise_formats(" canvas , mermaid , canvas ") == ("canvas", "mermaid")
+    assert normalise_formats("both,canvas") == ("canvas", "mermaid")
+    with pytest.raises(InputError, match="canvs"):
+        normalise_formats("canvs,mermaid")
+
+
+def test_cli_render_accepts_comma_separated_format(tmp_path):
+    graph = load_graph(ROOT / "samples/spring-mvc/graph.json")
+    graph_path = tmp_path / "graph.json"
+    graph_path.write_text(json.dumps(graph, ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "rendered"
+    assert main(["render", str(graph_path), "--format", "canvas,mermaid", "--output-dir", str(out)]) == 0
+    assert {path.suffix for path in out.iterdir()} == {".canvas", ".md"}
+
+
+# --------------------------------------------------------- config validation
+@pytest.mark.parametrize("timeout", [float("nan"), float("inf"), 0, -1])
+def test_pipeline_config_rejects_non_finite_or_non_positive_timeout(timeout):
+    with pytest.raises(ValueError, match="positive finite"):
+        PipelineConfig(timeout=timeout)
+
+
+def test_pipeline_config_accepts_normal_timeout():
+    assert PipelineConfig(timeout=12.5).timeout == 12.5
+
+
+# ---------------------------------------------------- batch output directory
+def test_batch_rejects_ids_that_share_a_sanitised_output_directory(tmp_path):
+    graph = _graph([{"id": "a", "label": "A"}], [])
+    (tmp_path / "a.json").write_text(json.dumps(graph), encoding="utf-8")
+    (tmp_path / "b.json").write_text(json.dumps(graph), encoding="utf-8")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({
+            "manifest_version": 1,
+            "jobs": [
+                {"id": "g/one", "graph": "a.json"},
+                {"id": "g-one", "graph": "b.json"},
+            ],
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    from img2diagram.batch import BatchError, run_manifest
+
+    with pytest.raises(BatchError, match="same output directory"):
+        run_manifest(manifest, allowed_root=tmp_path)
+    assert not (tmp_path / "build").exists()

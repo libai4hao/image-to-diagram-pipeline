@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased - Review Fixes
+
+对 v0.5.1 的复核修复：2 个用户可见缺陷 + 4 处契约/稳健性问题，均附回归用例（测试总数 222 → 238）。
+
+- **`--format` 逗号列表**：`img2diagram render/run --format canvas,mermaid` 此前被当成单个格式名直接报 `Unsupported output format(s): canvas,mermaid`，与 help 文本和 HTTP 侧行为不符。`normalise_formats()` 现在统一拆分逗号列表（去空白、去重、支持 `both` 混写），CLI / Python API / `render_file` 共用同一逻辑。
+- **Canvas 能力表**：Canvas 节点是纯文本卡片，JSON Canvas 没有形状概念，但 `RendererSpec.capabilities` 一直声称canvas 无损保留 `shape`，与「不允许静默丢弃」的契约矛盾。已从 Canvas 能力集合移除 `shape`（仍由 Mermaid 保留），并在 `docs/API.md` 说明退化方式。
+- **布局只算一次**：`DiagramPipeline.render()` 此前先由 `render_graph` 规划几何、再在 `collect_warnings()` 里重算一遍（CLI `run` 之后 `_report_warnings` 还会算第三次）。现在 `layout()` 只调用一次，结果通过新增的 `render_graph(..., plan=...)` 与 `collect_warnings(graph, plan=...)` 共用；误传其他图的 plan 会直接报 `RenderingError`，不会错位渲染。
+- **显式坐标被静默忽略**：matrix、mindmap balanced（>9 分支）与 density=node/hybrid 三处不读 `x/y` 也不告警，与 layered 的 manual/pinned 语义不一致。现在三处都会产出降级告警并列出受影响的 id。
+- **矩阵格子对齐**：列宽/行高本就取同列/同行最大值，但每张卡仍用自身尺寸，导致边缘参差。现改为卡片填满所属格子。
+- **`PipelineConfig(timeout=...)`**：`nan` / `inf` 能通过原先的 `timeout <= 0` 校验并延迟到 HTTP 层才炸，现按文档改为「正有限数」。
+- **批处理输出目录冲突**：不同 job id 清洗后可能同名（`g/one` 与 `g-one` 都落到 `build/g-one`），后一个 job 会静默覆盖前一个的产物且报告仍写成功。现在在执行前直接拒绝。
+
 ## 0.5.1 - Capability Matrix, Single-Flight & Sample Coverage
 
 0.5.0 的收尾补丁：把「格式降级」从硬编码提升为可查询的能力矩阵，补上并发去重、样例覆盖与文档缺口，并修正一批文档与代码不一致的地方。

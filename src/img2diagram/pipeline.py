@@ -10,6 +10,8 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
+import math
 import os
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -26,13 +28,15 @@ from .extract import (
     _preflight_image,
     extract_graph,
 )
-from .layout import LayoutOptions, layout
+from .layout import DiagramLayout, LayoutOptions, layout
 from .layout.measure import TextMeasurer
 from .merge import merge_pair
 from .registry import DEFAULT_REGISTRY, RendererRegistry
 from .schema import validate_graph
 
 SUPPORTED_KINDS = frozenset({"auto", "mindmap", "process", "graph", "matrix"})
+
+logger = logging.getLogger(__name__)
 
 
 class PipelineError(RuntimeError):
@@ -70,8 +74,10 @@ class PipelineConfig:
     verify_tls: bool = True
 
     def __post_init__(self) -> None:
-        if self.timeout <= 0:
-            raise ValueError("timeout must be greater than zero")
+        # ``nan <= 0`` is False, so a bare comparison would let NaN straight
+        # through to the HTTP layer, where it fails far away from the caller.
+        if not math.isfinite(self.timeout) or self.timeout <= 0:
+            raise ValueError("timeout must be a positive finite number")
 
     @classmethod
     def from_sources(
@@ -114,14 +120,22 @@ class PipelineResult:
 def normalise_formats(
     formats: str | Iterable[str], registry: RendererRegistry | None = None
 ) -> tuple[str, ...]:
-    """Expand ``both`` and reject unknown formats before any expensive work."""
+    """Expand ``both``/comma-joined lists and reject unknown formats early.
+
+    A comma-joined string is accepted because the CLI documents
+    ``--format canvas,mermaid`` and the HTTP adapter already splits on commas;
+    keeping the split here means every entry point behaves the same.
+    """
     values = (formats,) if isinstance(formats, str) else tuple(formats)
-    if not values:
-        raise InputError("At least one output format is required")
     expanded: list[str] = []
     for value in values:
-        name = str(value).lower()
-        expanded.extend(("canvas", "mermaid") if name == "both" else (name,))
+        for name in str(value).split(","):
+            name = name.strip().lower()
+            if not name:
+                continue
+            expanded.extend(("canvas", "mermaid") if name == "both" else (name,))
+    if not expanded:
+        raise InputError("At least one output format is required")
     normalised = tuple(dict.fromkeys(expanded))
     available = set((registry or DEFAULT_REGISTRY).list())
     invalid = sorted(set(normalised) - available)
@@ -140,12 +154,15 @@ def slugify(value: str) -> str:
 _slug = slugify
 
 
-def collect_warnings(graph: Mapping[str, Any]) -> list[str]:
+def collect_warnings(
+    graph: Mapping[str, Any], *, plan: DiagramLayout | None = None
+) -> list[str]:
     """Turn extraction uncertainties and layout compromises into user-visible warnings.
 
     Layout degradations (grid fallback, back edges, pinned coordinates, manual
     overlaps) are reported by the layout engine itself; this function only adds
-    the non-layout warnings and merges them.
+    the non-layout warnings and merges them. Pass the ``plan`` already computed
+    for rendering so the geometry is not planned a second time.
     """
     warnings: list[str] = []
     for item in graph.get("uncertain") or []:
@@ -154,10 +171,13 @@ def collect_warnings(graph: Mapping[str, Any]) -> list[str]:
         undirected = [edge for edge in graph.get("edges", []) if not edge.get("directed", True)]
         if undirected:
             warnings.append(f"{len(undirected)} 条无向边按无箭头连接渲染")
+    if plan is not None:
+        warnings.extend(plan.warnings)
+        return warnings
     try:
         warnings.extend(layout(dict(graph)).warnings)
-    except Exception:  # noqa: BLE001, S110 - 告警收集不应因布局异常而中断渲染结果
-        pass
+    except Exception:
+        logger.debug("layout failed while collecting warnings", exc_info=True)
     return warnings
 
 
@@ -248,22 +268,28 @@ def render_graph(
     measurer: TextMeasurer | None = None,
     warnings: list[str] | None = None,
     registry: RendererRegistry | None = None,
+    plan: DiagramLayout | None = None,
 ) -> dict[str, str]:
     """Render a graph into in-memory artifacts without touching the filesystem.
 
     The layout is computed once per graph and shared by every renderer that
     declares ``wants_layout``; legacy single-argument renderers are unaffected.
-    Renderer-side degradations (e.g. Mermaid description truncation) are
-    appended to ``warnings`` when the caller supplies a list.
+    Pass ``plan`` to reuse a layout the caller already computed for this graph
+    (a plan built for a different graph is rejected instead of silently
+    misplacing cards). Renderer-side degradations (e.g. Mermaid description
+    truncation) are appended to ``warnings`` when the caller supplies a list.
     """
     selected = normalise_formats(formats, registry)
     registry = registry or DEFAULT_REGISTRY
     try:
         validated = validate_graph(dict(graph))
         specs = [registry.get(artifact_format) for artifact_format in selected]
-        plan = None
-        if any(spec.wants_layout for spec in specs):
-            plan = layout(validated, layout_options, measurer)
+        needs_layout = any(spec.wants_layout for spec in specs)
+        if needs_layout:
+            if plan is None:
+                plan = layout(validated, layout_options, measurer)
+            else:
+                _check_plan_matches(plan, validated)
         result: dict[str, str] = {}
         for artifact_format, spec in zip(selected, specs):
             if spec.wants_layout:
@@ -280,6 +306,27 @@ def render_graph(
         if isinstance(exc, PipelineError):
             raise
         raise RenderingError(str(exc)) from exc
+
+
+def _check_plan_matches(plan: DiagramLayout, graph: Mapping[str, Any]) -> None:
+    """Reject a caller-supplied layout that was planned for another graph.
+
+    A mindmap branch layout only boxes the root and its first-level branches, so
+    the check is "every planned box belongs to this graph" rather than equality;
+    the root must additionally be present, which pins the plan to this document.
+    """
+    if graph.get("kind") == "matrix":
+        expected = {quadrant["id"] for quadrant in graph.get("quadrants", [])}
+    else:
+        expected = {node["id"] for node in graph.get("nodes", [])}
+    if plan.kind != graph.get("kind") or not set(plan.boxes) <= expected:
+        raise RenderingError(
+            "The supplied layout does not belong to this graph; recompute it with layout()"
+        )
+    if graph.get("kind") == "mindmap" and graph.get("root") not in plan.boxes:
+        raise RenderingError(
+            "The supplied layout does not belong to this graph; recompute it with layout()"
+        )
 
 
 class DiagramPipeline:
@@ -361,11 +408,23 @@ class DiagramPipeline:
         layout_options: LayoutOptions | None = None,
         measurer: TextMeasurer | None = None,
     ) -> PipelineResult:
+        selected = normalise_formats(formats, self.registry)
         render_warnings: list[str] = []
-        artifacts = render_graph(
-            graph, formats, layout_options=layout_options, measurer=measurer,
-            warnings=render_warnings, registry=self.registry,
-        )
+        plan: DiagramLayout | None = None
+        try:
+            # Plan the geometry once and hand the same plan to the renderers and
+            # to collect_warnings(); re-planning here used to double the cost of
+            # every render and throw one of the two results away.
+            if any(self.registry.get(name).wants_layout for name in selected):
+                plan = layout(validate_graph(dict(graph)), layout_options, measurer)
+            artifacts = render_graph(
+                graph, selected, layout_options=layout_options, measurer=measurer,
+                warnings=render_warnings, registry=self.registry, plan=plan,
+            )
+        except PipelineError:
+            raise
+        except Exception as exc:
+            raise RenderingError(str(exc)) from exc
         paths: dict[str, str] = {}
         if output_dir is not None:
             destination = Path(output_dir)
@@ -383,7 +442,7 @@ class DiagramPipeline:
             graph=dict(graph),
             artifacts=artifacts,
             output_paths=paths,
-            warnings=collect_warnings(graph) + render_warnings,
+            warnings=collect_warnings(graph, plan=plan) + render_warnings,
         )
 
     def run(

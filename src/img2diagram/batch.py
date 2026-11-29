@@ -67,6 +67,14 @@ def run_manifest(
     duplicates = sorted(item for item, count in Counter(declared).items() if count > 1)
     if duplicates:
         raise BatchError(f"Duplicate job id(s): {', '.join(duplicates)}")
+    # Distinct ids can still sanitise to one directory ("g/one" and "g-one"),
+    # which would let the later job silently overwrite the earlier artifacts.
+    job_dirs = [_safe_job_dir(job_id, index) for index, job_id in enumerate(declared)]
+    collisions = sorted(item for item, count in Counter(job_dirs).items() if count > 1)
+    if collisions:
+        raise BatchError(
+            f"Job ids map to the same output directory: {', '.join(collisions)}"
+        )
 
     engine = pipeline or DiagramPipeline()
     results: list[dict[str, Any]] = []
@@ -77,7 +85,7 @@ def run_manifest(
                 raise BatchError("Job must be a JSON object")
             output_dir = _resolve(
                 manifest_file.parent,
-                job.get("output_dir", f"build/{_safe_job_dir(job_id, index)}"),
+                job.get("output_dir", f"build/{job_dirs[index]}"),
                 root,
             )
             formats = job.get("formats", ["canvas", "mermaid"])

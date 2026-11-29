@@ -34,9 +34,13 @@ def _parse_offset(raw: str) -> tuple[int, int]:
         raise argparse.ArgumentTypeError("offset must be written as X,Y") from exc
 
 
-def _report_warnings(graph: dict) -> None:
-    for message in collect_warnings(graph):
+def _print_warnings(messages: list[str]) -> None:
+    for message in messages:
         print(f"WARN: {message}", file=sys.stderr)
+
+
+def _report_warnings(graph: dict) -> None:
+    _print_warnings(collect_warnings(graph))
 
 
 def _add_config_flags(parser: argparse.ArgumentParser) -> None:
@@ -175,10 +179,10 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "render":
             graph = load_graph(args.graph)
-            _report_warnings(graph)
             result = DiagramPipeline().render(
                 graph, formats=args.format, output_dir=args.output_dir
             )
+            _print_warnings(result.warnings)
             for path in result.output_paths.values():
                 print(path)
             return 0
@@ -263,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Merged input: {result.merged_image} (offset {offset[0]},{offset[1]})")
             if result.graph_path:
                 print(f"Graph JSON: {result.graph_path}")
-            _report_warnings(result.graph)
+            _print_warnings(result.warnings)
             for path in result.output_paths.values():
                 print(path)
             return 0
