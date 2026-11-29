@@ -1,0 +1,110 @@
+import json
+from pathlib import Path
+
+import pytest
+
+import img2diagram.pipeline as pipeline_module
+from img2diagram import (
+    DiagramPipeline,
+    InputError,
+    PipelineConfig,
+    load_graph,
+    render_graph,
+    save_graph,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+SPRING_GRAPH = ROOT / "samples/spring-mvc/graph.json"
+
+
+def test_public_imports_and_render_in_memory():
+    graph = load_graph(SPRING_GRAPH)
+    artifacts = render_graph(graph, ("canvas", "mermaid"))
+    assert set(artifacts) == {"canvas", "mermaid"}
+    assert '"nodes"' in artifacts["canvas"]
+    assert "flowchart LR" in artifacts["mermaid"]
+
+
+def test_public_api_save_and_render_to_disk(tmp_path):
+    graph = load_graph(SPRING_GRAPH)
+    path = save_graph(graph, tmp_path / "data" / "graph.json")
+    assert json.loads(path.read_text(encoding="utf-8"))["kind"] == "process"
+    result = DiagramPipeline(PipelineConfig()).render(
+        graph, formats="both", output_dir=tmp_path / "rendered"
+    )
+    assert set(result.output_paths) == {"canvas", "mermaid"}
+    assert all(Path(item).is_file() for item in result.output_paths.values())
+    assert result.to_dict()["graph_path"] is None
+
+
+def test_pipeline_run_uses_public_api_and_persists_graph(tmp_path, monkeypatch):
+    graph = load_graph(SPRING_GRAPH)
+
+    def fake_extract_graph(*args, **kwargs):
+        return graph
+
+    monkeypatch.setattr(pipeline_module, "extract_graph", fake_extract_graph)
+    image = tmp_path / "input.png"
+    image.write_bytes(b"placeholder; mocked extractor does not read this")
+    result = DiagramPipeline().run(
+        [image], kind="process", title="Process", output_dir=tmp_path / "out"
+    )
+    assert result.graph_path is not None
+    assert Path(result.graph_path).is_file()
+    assert Path(result.output_paths["canvas"]).is_file()
+    assert Path(result.output_paths["mermaid"]).is_file()
+
+
+def test_pipeline_rejects_empty_inputs():
+    with pytest.raises(InputError, match="At least one"):
+        DiagramPipeline().run([])
+
+
+def test_pipeline_rejects_missing_image():
+    with pytest.raises(InputError, match="do not exist"):
+        DiagramPipeline().extract([ROOT / "missing.png"])
+
+
+def test_custom_renderer_can_be_registered_and_used(tmp_path):
+    from img2diagram import register_renderer, unregister_renderer
+
+    register_renderer("debug-json", lambda graph: json.dumps(graph, ensure_ascii=False), extension=".debug.json")
+    try:
+        graph = load_graph(SPRING_GRAPH)
+        result = DiagramPipeline().render(graph, formats="debug-json", output_dir=tmp_path)
+        output = Path(result.output_paths["debug-json"])
+        assert output.name.endswith(".debug.json")
+        assert json.loads(output.read_text(encoding="utf-8"))["kind"] == "process"
+    finally:
+        unregister_renderer("debug-json")
+
+
+def test_pipeline_rejects_unknown_diagram_kind(tmp_path):
+    image = tmp_path / "input.png"
+    image.write_bytes(b"placeholder")
+    with pytest.raises(InputError, match="Unsupported diagram kind"):
+        DiagramPipeline().extract([image], kind="not-a-diagram")
+
+
+def test_pipeline_run_can_merge_overlapping_screenshots_before_extract(tmp_path, monkeypatch):
+    graph = load_graph(ROOT / "samples/linux-roadmap/graph.json")
+
+    def fake_extract_graph(*args, **kwargs):
+        return graph
+
+    monkeypatch.setattr(pipeline_module, "extract_graph", fake_extract_graph)
+    inputs = ROOT / "samples/linux-roadmap/inputs"
+    result = DiagramPipeline().run(
+        [inputs / "Linux学习路线1.PNG", inputs / "Linux学习路线2.PNG"],
+        kind="mindmap",
+        output_dir=tmp_path / "pipeline-output",
+        merge={
+            "offset": (52, 207),
+            "prefer_second_from_y": 593,
+            "clear_uncovered": True,
+            "crop_bottom": 30,
+        },
+    )
+    assert result.merge_offset == (52, 207)
+    assert result.merged_image is not None and Path(result.merged_image).is_file()
+    assert result.graph_path is not None and Path(result.graph_path).is_file()

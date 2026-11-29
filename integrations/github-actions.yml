@@ -1,0 +1,29 @@
+# Copy this job into the consuming repository's .github/workflows/ directory.
+name: Render diagrams
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'docs/diagrams/**/*.json'
+      - 'tools/image-to-diagram-pipeline/**'
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      # Option A: vendor this project under tools/image-to-diagram-pipeline.
+      - name: Install diagram pipeline
+        run: python -m pip install -e ./tools/image-to-diagram-pipeline
+      - name: Render existing graph documents
+        run: img2diagram batch ./docs/diagrams/manifest.json --report ./build/diagram-report.json
+      - name: Upload rendered diagrams
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendered-diagrams
+          path: build/

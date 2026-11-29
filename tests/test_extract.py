@@ -1,0 +1,64 @@
+import json
+from pathlib import Path
+
+from PIL import Image
+
+from img2diagram.extract import extract_graph
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class FakeResponse:
+    def __init__(self, content):
+        self.content = content
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return {"choices": [{"message": {"content": self.content}}]}
+
+
+def test_extractor_sends_timeout_and_tls_options_and_parses_graph(tmp_path, monkeypatch):
+    image_path = tmp_path / "diagram.png"
+    Image.new("RGB", (16, 16), "white").save(image_path)
+    graph = json.loads((ROOT / "samples/spring-mvc/graph.json").read_text(encoding="utf-8"))
+    calls = {}
+
+    def fake_post(url, **kwargs):
+        calls["url"] = url
+        calls.update(kwargs)
+        return FakeResponse(json.dumps(graph, ensure_ascii=False))
+
+    monkeypatch.setattr("img2diagram.extract.requests.post", fake_post)
+    result = extract_graph(
+        [image_path],
+        title="Spring MVC",
+        kind="process",
+        base_url="http://localhost:11434/v1",
+        api_key="local-token",
+        model="vision-test",
+        timeout=77,
+        verify_tls=False,
+    )
+    assert result["kind"] == "process"
+    assert calls["url"] == "http://localhost:11434/v1/chat/completions"
+    assert calls["timeout"] == 77
+    assert calls["verify"] is False
+    assert calls["json"]["model"] == "vision-test"
+
+
+def test_extractor_rejects_non_image_before_network_call(tmp_path, monkeypatch):
+    bad_image = tmp_path / "not-image.png"
+    bad_image.write_text("not an image", encoding="utf-8")
+
+    def should_not_call(*args, **kwargs):
+        raise AssertionError("network must not be called for invalid image")
+
+    monkeypatch.setattr("img2diagram.extract.requests.post", should_not_call)
+    try:
+        extract_graph([bad_image], model="vision-test")
+    except ValueError as exc:
+        assert "supported readable raster image" in str(exc)
+    else:
+        raise AssertionError("Expected invalid image error")

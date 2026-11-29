@@ -53,6 +53,9 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -e ".[auto-stitch,dev]"
+
+# 需要跨语言 HTTP 服务时安装 API 额外依赖：
+python -m pip install -e ".[api]"
 ```
 
 只用手动偏移拼图，不需要 OpenCV 时可安装：
@@ -159,6 +162,10 @@ image-to-diagram-pipeline/
 │   ├── schema.py              # graph.json 校验与层级处理
 │   ├── merge.py               # 手动偏移拼图、可选 ORB 自动对齐
 │   ├── extract.py             # OpenAI-compatible 视觉模型提取
+│   ├── pipeline.py            # 稳定 Python API / 流水线门面
+│   ├── registry.py            # 自定义 Renderer 插件注册
+│   ├── batch.py               # Manifest 批处理
+│   ├── api.py                 # 可选 FastAPI HTTP 适配器
 │   ├── render_canvas.py       # Obsidian Canvas 渲染
 │   └── render_mermaid.py      # Mermaid mindmap / flowchart / matrix 渲染
 ├── samples/
@@ -168,7 +175,10 @@ image-to-diagram-pipeline/
 ├── templates/
 │   ├── graph-template-matrix.json
 │   └── graph-template-swot.json
-├── docs/
+├── docs/                     # Schema / API / Integration / Changelog
+├── integrations/             # Python / Node / PowerShell / GitHub Actions 示例
+├── schemas/                  # 跨语言 Graph JSON Schema
+├── examples/                 # Batch Manifest 示例
 ├── tests/
 ├── pyproject.toml
 └── README.md
@@ -200,3 +210,65 @@ python -m pytest
 ## License
 
 MIT
+
+---
+
+## 其他项目调用与已有流程接入（v0.3.0）
+
+本项目现在提供稳定的公开 Python API、HTTP 服务适配器、批处理 Manifest 和可插拔 Renderer。推荐让业务项目依赖公开接口，而不是复制内部代码。
+
+| 接入方式 | 适用情况 | 入口 |
+|---|---|---|
+| Python API | Python 服务、脚本、数据/文档流水线 | `from img2diagram import DiagramPipeline` |
+| HTTP API | Node.js、Java、.NET、其他语言 | `img2diagram serve` |
+| CLI | 既有 shell / PowerShell / CI 步骤 | `img2diagram render` / `run` |
+| Batch Manifest | 一个项目中有多张图或多个子项目 | `img2diagram batch manifest.json` |
+| Renderer Plugin | 输出到自有 Wiki、CMS 或其他文本格式 | `register_renderer()` |
+
+### Python API 快速调用
+
+```python
+from img2diagram import DiagramPipeline, PipelineConfig
+
+pipeline = DiagramPipeline(PipelineConfig(timeout=240))
+result = pipeline.run(
+    images=["artifacts/source.png"],
+    title="服务处理链",
+    kind="process",
+    formats=("canvas", "mermaid"),
+    output_dir="build/diagrams",
+)
+print(result.graph_path, result.output_paths)
+```
+
+若既有项目已经有 `graph.json`，只需 `load_graph()` + `render_graph()`，无需再次调用视觉模型。可选 HTTP API 通过 `pip install -e ".[api]"` 安装；可通过 `IMG2DIAGRAM_SERVICE_TOKEN` 开启 Bearer Token，安全部署注意事项见 [API 文档](docs/API.md)。
+
+### 批量接入
+
+复制并修改 [examples/workflow-manifest.json](examples/workflow-manifest.json)，把现有流程生成的 graph JSON 或图片路径写入 jobs，然后执行：
+
+```powershell
+img2diagram batch .\examples\workflow-manifest.json --report .\build\diagram-report.json
+```
+
+### 接入代码与示例
+
+- [公开 API、异常与数据契约](docs/API.md)
+- [已有项目的集成架构、版本固定与接入位置](docs/INTEGRATION.md)
+- [Python 内嵌示例](integrations/python_embed.py)
+- [Node.js HTTP 示例](integrations/node_http.mjs)
+- [PowerShell CLI 示例](integrations/powershell-cli.ps1)
+- [GitHub Actions 示例](integrations/github-actions.yml)
+- [跨语言 Graph JSON Schema](schemas/graph.schema.json)
+
+### 自定义 Renderer
+
+外部项目可以注册额外格式，不需要 fork 本项目。例如输出到自己的知识库格式：
+
+```python
+from img2diagram import register_renderer, render_graph
+register_renderer("mywiki", lambda graph: f"# {graph['title']}\\n", extension=".wiki.md")
+artifacts = render_graph(graph, ("mywiki", "canvas"))
+```
+
+注意：`0.3.x` 的公开 API 已作为推荐接入面，但仍处于 `0.x` 阶段。生产项目请锁定 tag/commit，并运行自己的契约测试；不要跟踪 `main`。

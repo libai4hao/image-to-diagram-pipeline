@@ -46,3 +46,11 @@
 - 截图重叠部分是否去重？
 - 被遮挡的文字是否标记为 uncertain，而不是猜测？
 - Mermaid 的自动布局是否造成表达歧义？需要时选 Canvas。
+
+### E. 接入既有项目流水线
+
+1. Python 服务或脚本优先调用公开 API：`DiagramPipeline.run()`；如果已有 graph JSON，只调用 `render_graph()`。
+2. Node.js / Java / .NET 等其他语言可通过可选 HTTP API 接入；服务端集中保存视觉模型密钥，并按需设置 `IMG2DIAGRAM_SERVICE_TOKEN`。
+3. CI、PowerShell 或已有构建脚本可调用 CLI；有多个图表任务时使用 Batch Manifest，产出统一成功/失败报告。
+4. 下游项目可注册自己的 Renderer，把统一 Graph JSON 转成自有 Wiki/CMS 格式；不需要 fork 内置 Canvas/Mermaid 代码。
+5. 将本项目固定到 tag 或 commit，并在消费项目中对 Graph JSON 和渲染结果执行合同测试。

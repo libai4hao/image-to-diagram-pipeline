@@ -1,0 +1,161 @@
+# Python API 与 HTTP API
+
+## 稳定性约定
+
+- 面向调用方的稳定入口统一从 `img2diagram` 导入。
+- 优先使用 `DiagramPipeline`、`PipelineConfig`、`PipelineResult`、`load_graph`、`save_graph`、`render_graph`。
+- `src/img2diagram/cli.py`、`render_canvas.py`、`render_mermaid.py` 等实现模块不是稳定扩展点；自定义集成不要依赖 CLI 私有函数。
+- API 遵循语义化版本：`0.x` 仍允许次版本增加或调整接口；升级时应锁定 tag/commit 并运行调用方测试。
+
+## 安装为其他 Python 项目的依赖
+
+从发布版本安装：
+
+```powershell
+python -m pip install "image-to-diagram-pipeline[api]"
+```
+
+从 Git 仓库安装（将组织和仓库地址替换为实际地址）：
+
+```powershell
+python -m pip install "image-to-diagram-pipeline[api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.3.0"
+```
+
+也可以使用 Git submodule，将本仓库固定到某个 tag 或 commit，再执行 `pip install -e ./vendor/image-to-diagram-pipeline`。
+
+## Python：直接在现有流程里调用
+
+```python
+from pathlib import Path
+from img2diagram import DiagramPipeline, PipelineConfig
+
+pipeline = DiagramPipeline(PipelineConfig(timeout=240))
+result = pipeline.run(
+    images=[Path("artifacts/source-diagram.png")],
+    title="服务处理链",
+    kind="process",                 # auto / process / mindmap / graph / matrix
+    formats=("canvas", "mermaid"),
+    output_dir=Path("artifacts/diagrams"),
+)
+print(result.graph_path)
+print(result.output_paths)
+```
+
+当已有流程已经得到 `graph.json` 时，不需要再次请求视觉模型：
+
+```python
+from img2diagram import load_graph, render_graph
+
+graph = load_graph("docs/diagrams/graph.json")
+artifacts = render_graph(graph, ("canvas", "mermaid"))
+```
+
+`render_graph` 只生成内存字符串，不读写文件；适合 Web 后端、编辑器插件和自定义存储。
+
+## 命令行：作为现有任务的子进程
+
+```powershell
+img2diagram render .\docs\diagrams\graph.json --format both --output-dir .\build\diagrams
+if ($LASTEXITCODE -ne 0) { throw "Diagram rendering failed" }
+```
+
+## 批处理 Manifest
+
+`img2diagram batch examples/workflow-manifest.json` 可在一个现有构建任务中渲染多个已有 graph JSON。Manifest 中的相对路径以 Manifest 所在目录为基准；单个任务可指定 `graph`（只渲染）或 `images`（视觉提取并渲染）。失败默认停止；添加 `--continue-on-error` 可继续其他任务并在报告里列出错误。
+
+```json
+{
+  "manifest_version": 1,
+  "jobs": [
+    {
+      "id": "architecture",
+      "graph": "./architecture/graph.json",
+      "formats": ["canvas", "mermaid"],
+      "output_dir": "../build/architecture"
+    },
+    {
+      "id": "new-diagram",
+      "images": ["./screenshots/diagram.png"],
+      "kind": "auto",
+      "title": "Imported diagram",
+      "formats": ["mermaid"],
+      "output_dir": "../build/new-diagram"
+    }
+  ]
+}
+```
+
+如果任务包含 `merge`，要求提供两张图片以及 `offset` 等拼接参数：
+
+```json
+"merge": { "offset": [52, 207], "prefer_second_from_y": 593, "clear_uncovered": true, "crop_bottom": 30 }
+```
+
+## HTTP：供 Node / Java / .NET 等其他语言调用
+
+安装可选依赖并启动本地服务：
+
+```powershell
+python -m pip install -e ".[api]"
+# 可选：设置服务端 Bearer Token 后保护所有 /v1 路由
+$env:IMG2DIAGRAM_SERVICE_TOKEN = "替换为足够长的随机令牌"
+img2diagram serve --host 127.0.0.1 --port 8765
+```
+
+健康检查：`GET /health`（公开）
+
+设置 `IMG2DIAGRAM_SERVICE_TOKEN` 或在 Python `create_app(service_token="...")` 传入后，所有 `/v1/*` 接口都必须携带 `Authorization: Bearer <token>`；未设置时不启用应用层认证。远程部署还应配合 HTTPS、反向代理限流与网络访问控制。
+
+### 已有 graph JSON：`POST /v1/diagrams/render`
+
+请求：
+
+```json
+{
+  "graph": { "schema_version": "1.0", "title": "...", "kind": "..." },
+  "formats": ["canvas", "mermaid"]
+}
+```
+
+响应：`{"graph": {...}, "artifacts": {"canvas": "...", "mermaid": "..."}}`
+
+### 上传图片：`POST /v1/diagrams/convert`
+
+使用 `multipart/form-data`，字段：
+
+- `files`：一个或多个图片文件（同名重复字段）
+- `title`：可选标题
+- `kind`：`auto`、`process`、`mindmap`、`graph` 或 `matrix`
+- `formats`：逗号分隔的 `canvas,mermaid`
+
+响应包含 `graph` 和各格式 artifact 文本。调用方负责将结果写到自己的存储。
+
+**安全边界：** 默认只绑定 `127.0.0.1`。不要直接把无认证服务暴露到公网；远程部署前应增加身份认证、访问控制、请求体限制、速率限制和 HTTPS。视觉模型 API Key 只放在服务端环境变量，不能由浏览器或客户端传入。
+
+## 错误处理
+
+稳定异常基类为 `PipelineError`，包含 `InputError`、`ExtractionError` 和 `RenderingError`。文件路径、模型网络和结构校验错误都会向调用方抛出异常；调用方应记录任务 ID、输入来源和错误内容，不要静默吞错。
+
+`PipelineResult` 包含 `graph`、`artifacts`、`output_paths`、`graph_path`、`merged_image`、`merge_offset` 和 `warnings`；`to_dict(include_artifacts=False)` 可用于日志或 HTTP 响应。
+
+## 自定义输出格式（Renderer Plugin）
+
+其他项目可以在进程启动时注册自己的导出器，不需要修改本项目：
+
+```python
+from img2diagram import register_renderer, render_graph
+
+
+def render_mywiki(graph: dict) -> str:
+    # 将统一 graph 转换为你的 Wiki / CMS / 其他图表格式
+    return f"# {graph.get('title', 'Diagram')}\\n\\nKind: {graph['kind']}\\n"
+
+register_renderer("mywiki", render_mywiki, extension=".wiki.md")
+artifacts = render_graph(graph, formats=("mywiki", "canvas"))
+```
+
+注册名会成为 `formats` 参数名，`extension` 决定落盘后缀。自定义 renderer 只接收已通过 `validate_graph` 的字典，并返回文本；如需二进制输出，请由调用项目自行写入文件或在项目侧包装输出适配器。自定义注册表是当前 Python 进程级状态，适合应用启动时注册，不建议在并发请求中动态增删。
+
+## Batch Manifest 返回码
+
+`img2diagram batch` 默认遇到首个错误就停止；`--continue-on-error` 会继续跑完剩余任务。报告包含 `total`、`succeeded`、`failed`、`skipped` 和逐任务结果。CLI 在存在失败任务时返回退出码 `2`，方便 CI 判断失败；完整报告仍会保留已完成任务的产物路径。

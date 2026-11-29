@@ -13,6 +13,7 @@ from .merge import merge_pair
 from .render_canvas import dumps_canvas
 from .render_mermaid import render_mermaid
 from .schema import validate_graph
+from .batch import run_manifest
 
 
 def _parse_offset(raw: str) -> tuple[int, int]:
@@ -83,6 +84,17 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--format", choices=["canvas", "mermaid", "both"], default="both")
     render.add_argument("--output-dir", type=Path, default=Path("output"))
 
+    batch = sub.add_parser("batch", help="Run a JSON manifest for existing workflows")
+    batch.add_argument("manifest", type=Path)
+    batch.add_argument("--continue-on-error", action="store_true")
+    batch.add_argument("--report", type=Path, default=None,
+                       help="Write a JSON result report (default: beside manifest)")
+
+    serve = sub.add_parser("serve", help="Start the optional HTTP API")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--reload", action="store_true")
+
     run = sub.add_parser("run", help="End-to-end extract and render")
     run.add_argument("images", nargs="+", type=Path)
     run.add_argument("--output-dir", type=Path, default=Path("build"))
@@ -127,6 +139,31 @@ def main(argv: list[str] | None = None) -> int:
             graph = _load_graph(args.graph)
             for path in _write_render(graph, args.format, args.output_dir):
                 print(path)
+            return 0
+
+        if args.command == "batch":
+            report = run_manifest(args.manifest, continue_on_error=args.continue_on_error)
+            report_path = args.report or (args.manifest.parent / "batch-report.json")
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            print(json.dumps({k: report[k] for k in ("total", "succeeded", "failed", "skipped")}, ensure_ascii=False))
+            print(f"Batch report: {report_path}")
+            return 0 if report["failed"] == 0 else 2
+
+        if args.command == "serve":
+            try:
+                import uvicorn
+                import fastapi  # noqa: F401 - verify optional API dependency before starting
+                import multipart  # noqa: F401 - FastAPI's multipart upload parser
+            except ImportError as exc:
+                raise RuntimeError("HTTP API requires: pip install -e .[api]") from exc
+            uvicorn.run(
+                "img2diagram.api:create_app",
+                factory=True,
+                host=args.host,
+                port=args.port,
+                reload=args.reload,
+            )
             return 0
 
         if args.command == "run":

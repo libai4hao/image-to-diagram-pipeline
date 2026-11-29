@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 import requests
+from PIL import Image, UnidentifiedImageError
 
 
 SYSTEM_PROMPT = """You convert diagrams in images into faithful structured graphs.
@@ -23,6 +24,18 @@ fences. Use the schema described by the user prompt.
 
 
 def _image_data_url(path: Path) -> str:
+    if not path.is_file():
+        raise FileNotFoundError(f"Input image does not exist: {path}")
+    size = path.stat().st_size
+    if size == 0:
+        raise ValueError(f"Input image is empty: {path}")
+    if size > 50 * 1024 * 1024:
+        raise ValueError(f"Input image exceeds the 50 MiB per-file limit: {path}")
+    try:
+        with Image.open(path) as image:
+            image.verify()
+    except (UnidentifiedImageError, OSError) as exc:
+        raise ValueError(f"Input is not a supported readable raster image: {path}") from exc
     mime = mimetypes.guess_type(path.name)[0] or "image/png"
     encoded = base64.b64encode(path.read_bytes()).decode("ascii")
     return f"data:{mime};base64,{encoded}"
@@ -35,6 +48,8 @@ def extract_graph(
     base_url: str | None = None,
     api_key: str | None = None,
     model: str | None = None,
+    timeout: float = 300.0,
+    verify_tls: bool = True,
 ) -> dict[str, Any]:
     """Extract a graph using any OpenAI-compatible multimodal endpoint.
 
@@ -123,7 +138,8 @@ def extract_graph(
             ],
             "response_format": {"type": "json_object"},
         },
-        timeout=300,
+        timeout=timeout,
+        verify=verify_tls,
     )
     response.raise_for_status()
     payload = response.json()

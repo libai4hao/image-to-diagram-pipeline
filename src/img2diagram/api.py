@@ -1,0 +1,97 @@
+"""Optional FastAPI adapter for Node, Java, .NET and other HTTP callers.
+
+Install with ``pip install image-to-diagram-pipeline[api]`` and expose this
+application only on a trusted network or behind an authenticated reverse proxy.
+"""
+
+import os
+import secrets
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from .pipeline import DiagramPipeline, PipelineConfig, PipelineError, render_graph
+
+
+def create_app(
+    pipeline: DiagramPipeline | None = None,
+    service_token: str | None = None,
+):
+    """Create a FastAPI app lazily so FastAPI is not a core dependency.
+
+    If `service_token` or IMG2DIAGRAM_SERVICE_TOKEN is set, all /v1 routes
+    require an Authorization: Bearer <token> header. /health remains public.
+    """
+    try:
+        from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Request
+        from starlette.responses import JSONResponse
+    except ImportError as exc:  # pragma: no cover - depends on optional extra
+        raise RuntimeError("HTTP API requires the optional dependency: pip install .[api]") from exc
+
+    engine = pipeline or DiagramPipeline(PipelineConfig())
+    expected_token = service_token or os.getenv("IMG2DIAGRAM_SERVICE_TOKEN")
+    app = FastAPI(title="Image-to-Diagram Pipeline API", version="0.3.0")
+
+    @app.middleware("http")
+    async def optional_bearer_auth(request: Request, call_next):
+        if expected_token and request.url.path.startswith("/v1/"):
+            supplied = request.headers.get("authorization", "")
+            expected = f"Bearer {expected_token}"
+            if not secrets.compare_digest(supplied, expected):
+                return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+        return await call_next(request)
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "service": "img2diagram"}
+
+    @app.post("/v1/diagrams/render")
+    def render_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
+        graph = payload.get("graph")
+        formats = payload.get("formats", ["canvas", "mermaid"])
+        try:
+            artifacts = render_graph(graph, formats)
+            return {"graph": graph, "artifacts": artifacts}
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/v1/diagrams/convert")
+    async def convert_endpoint(
+        files: list[UploadFile] = File(...),
+        title: str | None = Form(default=None),
+        kind: str = Form(default="auto"),
+        formats: str = Form(default="canvas,mermaid"),
+    ) -> dict[str, Any]:
+        if not files:
+            raise HTTPException(status_code=400, detail="At least one image file is required")
+        max_file_bytes = 20 * 1024 * 1024
+        paths: list[Path] = []
+        total_bytes = 0
+        try:
+            with tempfile.TemporaryDirectory(prefix="img2diagram-api-") as temporary:
+                root = Path(temporary)
+                for index, upload in enumerate(files):
+                    content = await upload.read(max_file_bytes + 1)
+                    if len(content) > max_file_bytes:
+                        raise HTTPException(status_code=413, detail=f"File too large: {upload.filename}")
+                    if not content:
+                        raise HTTPException(status_code=400, detail=f"Empty upload: {upload.filename}")
+                    total_bytes += len(content)
+                    if total_bytes > 60 * 1024 * 1024:
+                        raise HTTPException(status_code=413, detail="Combined upload exceeds 60 MiB")
+                    suffix = Path(upload.filename or f"image-{index}.png").suffix or ".png"
+                    path = root / f"image-{index}{suffix}"
+                    path.write_bytes(content)
+                    paths.append(path)
+                selected = [item.strip() for item in formats.split(",") if item.strip()]
+                graph = engine.extract(paths, title=title, kind=kind)
+                artifacts = engine.render(graph, formats=selected).artifacts
+                return {"graph": graph, "artifacts": artifacts}
+        except HTTPException:
+            raise
+        except PipelineError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    return app

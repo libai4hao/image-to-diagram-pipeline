@@ -1,0 +1,23 @@
+{
+  "manifest_version": 1,
+  "jobs": [
+    {
+      "id": "linux-roadmap",
+      "graph": "../samples/linux-roadmap/graph.json",
+      "formats": ["canvas", "mermaid"],
+      "output_dir": "../build/linux-roadmap"
+    },
+    {
+      "id": "spring-mvc",
+      "graph": "../samples/spring-mvc/graph.json",
+      "formats": ["canvas", "mermaid"],
+      "output_dir": "../build/spring-mvc"
+    },
+    {
+      "id": "swot",
+      "graph": "../samples/swot-flat-management/graph.json",
+      "formats": ["canvas", "mermaid"],
+      "output_dir": "../build/swot"
+    }
+  ]
+}
