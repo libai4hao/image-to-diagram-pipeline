@@ -2,7 +2,7 @@
 
 ## Unreleased - Review Fixes
 
-对 v0.5.1 的复核修复：2 个用户可见缺陷 + 4 处契约/稳健性问题，均附回归用例（测试总数 222 → 238）。
+对 v0.5.1 的复核修复：用户可见缺陷、契约/稳健性问题与工程质量收口，均附回归用例。0.5.1 发布时套件是 181 个用例，`cd26ce9`（修复资源边界与图渲染契约回归）补到 222，本节以 222 为起点，收口于 257。
 
 - **`--format` 逗号列表**：`img2diagram render/run --format canvas,mermaid` 此前被当成单个格式名直接报 `Unsupported output format(s): canvas,mermaid`，与 help 文本和 HTTP 侧行为不符。`normalise_formats()` 现在统一拆分逗号列表（去空白、去重、支持 `both` 混写），CLI / Python API / `render_file` 共用同一逻辑。
 - **Canvas 能力表**：Canvas 节点是纯文本卡片，JSON Canvas 没有形状概念，但 `RendererSpec.capabilities` 一直声称canvas 无损保留 `shape`，与「不允许静默丢弃」的契约矛盾。已从 Canvas 能力集合移除 `shape`（仍由 Mermaid 保留），并在 `docs/API.md` 说明退化方式。
@@ -16,6 +16,9 @@
 - **抽取可观测性**：`extract.py` 补 `logging`（起止耗时、端点、模型、图片像素、HTTP 状态、重试）；重试改为「剩余预算不足 2s 就不再重试」，直接返回首次的解析错误并说明预算耗尽，而不是再发一次注定超时的请求；单次请求的 `timeout` 也收敛到剩余预算内。
 - **格式化**：全库跑 `ruff format`（30 个文件重排，含 Markdown 内嵌 Python 示例），CI 增加 `ruff format --check`。测试总数 239 → 245。
 - **非 ASCII 路径下的自动对齐**：`estimate_translation` 用 `cv2.imread` 读图，而 Windows 的该函数按本地代码页打开文件，中文路径会静默返回 `None`，最终报「Could not read one of the input images」——可本仓库的样例文件名本身就是 `Linux学习路线1.PNG`。改为 `np.fromfile` + `cv2.imdecode` 后，两张样例截图可直接自动对齐（实测 `(53, 208)`）。新增 2 条回归用例，CI 的安装目标补上 `auto-stitch`，让这段此前永远被 skip 的分支真正跑起来。测试总数 245 → 247。
+- **缓存不会无限增长**：`DirCache` 原来只写不删，而键里含图片哈希、模型名与提示词哈希，长期运行的机器会为每个组合留一个再也不会命中的文件。现在写入时先删过期条目（`IMG2DIAGRAM_CACHE_TTL`，默认 30 天），再按最旧优先淘汰到 `IMG2DIAGRAM_CACHE_MAX_ENTRIES`（默认 512）以内，两项设 0 表示不限制；清理只碰缓存根目录下的 `*.json`，读命中不做目录扫描。默认目录也从 POSIX 的 `~/.cache/img2diagram` 改为平台惯例：Windows 用 `%LOCALAPPDATA%\img2diagram\Cache`，其他平台仍按 `XDG_CACHE_HOME`。
+- **分层交叉最小化混用跨层下标**：`_crossing_order` 的重心计算直接比较各层内下标，于是「第 2 个」在第 3 层的 3 个节点与在第 4 层的 40 个节点里被当成同一位置；长边跨层时排序会被节点少的层带偏。改为按所在层归一化到 `[0, 1]` 再取平均，顺带删掉未使用的 `ref` 形参。
+- **补齐直接用例**：`render_file`（加载文件 → 双格式落盘 → 未知格式在读文件前被拒）、`convert_images`（`PipelineConfig` 透传 + 产物落盘）、`_strip_json_fence` 的三条兜底分支（围栏、夹在说明文字里、完全无花括号），以及「夹在说明文字里的答案不该触发第二次付费调用」。测试总数 247 → 257。
 
 ## 0.5.1 - Capability Matrix, Single-Flight & Sample Coverage
 

@@ -155,3 +155,38 @@ def test_render_graph_rejects_a_plan_from_another_graph():
     }
     with pytest.raises(RenderingError, match="does not belong to this graph"):
         render_graph(graph, ("canvas",), plan=layout(other))
+
+
+def test_render_file_loads_a_document_and_writes_artifacts(tmp_path):
+    from img2diagram import render_file
+
+    source = save_graph(load_graph(SPRING_GRAPH), tmp_path / "graph.json")
+    result = render_file(source, formats="canvas,mermaid", output_dir=tmp_path / "rendered")
+    assert set(result.output_paths) == {"canvas", "mermaid"}
+    mermaid = Path(result.output_paths["mermaid"]).read_text(encoding="utf-8")
+    assert "flowchart LR" in mermaid
+    assert result.graph_path is None
+
+
+def test_render_file_rejects_an_unknown_format_before_reading_the_file(tmp_path):
+    from img2diagram import InputError, render_file
+
+    with pytest.raises(InputError, match="Unsupported output format"):
+        render_file(tmp_path / "missing.json", formats="canvs")
+
+
+def test_convert_images_is_a_thin_wrapper_around_run(tmp_path, monkeypatch):
+    from img2diagram import convert_images
+
+    graph = load_graph(SPRING_GRAPH)
+    monkeypatch.setattr(pipeline_module, "extract_graph", lambda *args, **kwargs: graph)
+    image = tmp_path / "input.png"
+    image.write_bytes(b"placeholder; the extractor is mocked")
+    result = convert_images(
+        [image],
+        config=PipelineConfig(model="vision-test"),
+        kind="process",
+        output_dir=tmp_path / "converted",
+    )
+    assert result.graph_path is not None and Path(result.graph_path).is_file()
+    assert Path(result.output_paths["canvas"]).is_file()

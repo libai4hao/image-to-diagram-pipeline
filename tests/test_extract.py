@@ -88,6 +88,32 @@ def test_extractor_rejects_oversized_streamed_response(tmp_path, monkeypatch):
         extract_graph([image_path], model="vision-test", api_key="local")
 
 
+def test_strip_json_fence_recovers_fenced_and_prose_wrapped_answers():
+    """兜底分支：模型把 JSON 夹在说明文字里时不必付费重试。"""
+    from img2diagram.extract import _strip_json_fence
+
+    assert _strip_json_fence('```json\n{"a": 1}\n```') == '{"a": 1}'
+    assert _strip_json_fence('Here is the JSON:\n{"a": 1}\nHope it helps.') == '{"a": 1}'
+    # 没有任何花括号时原样返回，交给 json.loads 报出可读错误
+    assert _strip_json_fence("no braces here") == "no braces here"
+
+
+def test_extractor_accepts_prose_wrapped_answer_without_a_second_call(tmp_path, monkeypatch):
+    image_path = tmp_path / "diagram.png"
+    Image.new("RGB", (16, 16), "white").save(image_path)
+    graph = json.loads((ROOT / "samples/spring-mvc/graph.json").read_text(encoding="utf-8"))
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append(kwargs)
+        return FakeResponse("Sure! Here is the diagram you asked for:\n" + json.dumps(graph, ensure_ascii=False))
+
+    monkeypatch.setattr("img2diagram.extract.requests.post", fake_post)
+    result = extract_graph([image_path], model="vision-test", api_key="local", timeout=30)
+    assert result["kind"] == "process"
+    assert len(calls) == 1, "能就地剥离围栏/说明文字时不该再付一次调用"
+
+
 def test_extractor_without_requests_dependency_gives_actionable_error(tmp_path, monkeypatch):
     """纯渲染场景允许不装 requests；一旦真要提取，报错必须指到安装项。"""
     image_path = tmp_path / "diagram.png"
