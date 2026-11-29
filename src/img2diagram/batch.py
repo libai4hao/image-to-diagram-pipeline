@@ -3,10 +3,23 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from .pipeline import DiagramPipeline, load_graph
+
+_NAME_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _safe_job_dir(job_id: str, index: int) -> str:
+    """Turn a manifest-supplied job id into one safe path segment.
+
+    Manifest files can come from a build step or an untrusted repository, so a
+    job id like ``../../etc`` must never escape the manifest folder.
+    """
+    name = _NAME_UNSAFE.sub("-", job_id).strip("-._")
+    return name or f"job-{index + 1}"
 
 
 class BatchError(RuntimeError):
@@ -34,16 +47,29 @@ def run_manifest(
     if manifest.get("manifest_version", 1) != 1:
         raise BatchError(f"Unsupported manifest_version: {manifest.get('manifest_version')!r}")
 
+    declared = [
+        str(job["id"]) if isinstance(job, dict) and "id" in job else f"job-{index + 1}"
+        for index, job in enumerate(manifest["jobs"])
+    ]
+    duplicates = sorted({item for item in declared if declared.count(item) > 1})
+    if duplicates:
+        raise BatchError(f"Duplicate job id(s): {', '.join(duplicates)}")
+
     engine = pipeline or DiagramPipeline()
     results: list[dict[str, Any]] = []
     for index, job in enumerate(manifest["jobs"]):
-        job_id = str(job.get("id", f"job-{index + 1}")) if isinstance(job, dict) else f"job-{index + 1}"
+        job_id = declared[index]
         try:
             if not isinstance(job, dict):
                 raise BatchError("Job must be a JSON object")
-            output_dir = _resolve(manifest_file.parent, job.get("output_dir", f"build/{job_id}"))
+            output_dir = _resolve(
+                manifest_file.parent,
+                job.get("output_dir", f"build/{_safe_job_dir(job_id, index)}"),
+            )
             formats = job.get("formats", ["canvas", "mermaid"])
             if "graph" in job:
+                if not isinstance(job["graph"], str):
+                    raise BatchError("Job.graph must be a path string")
                 graph_path = _resolve(manifest_file.parent, job["graph"])
                 graph = load_graph(graph_path)
                 result = engine.render(
@@ -59,6 +85,10 @@ def run_manifest(
                 )
                 result.graph_path = str(saved_graph.resolve())
             elif "images" in job:
+                if not isinstance(job["images"], list) or not job["images"]:
+                    raise BatchError("Job.images must be a non-empty array")
+                if any(not isinstance(item, str) for item in job["images"]):
+                    raise BatchError("Job.images must contain file path strings")
                 images = [_resolve(manifest_file.parent, item) for item in job["images"]]
                 merge_options = job.get("merge")
                 result = engine.run(

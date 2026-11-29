@@ -1,20 +1,29 @@
-"""Command-line interface for image-to-diagram."""
+"""Command-line interface for image-to-diagram.
+
+The CLI is a thin argument-parsing shell over :class:`DiagramPipeline`; the
+extract → render → save order, format validation and file naming live in the
+public API so the CLI cannot drift away from it.
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
-from typing import Any
 
 from .batch import run_manifest
-from .extract import extract_graph
 from .merge import merge_pair
-from .pipeline import collect_warnings
-from .render_canvas import dumps_canvas
-from .render_mermaid import render_mermaid
-from .schema import validate_graph
+from .pipeline import (
+    DiagramPipeline,
+    PipelineConfig,
+    collect_warnings,
+    load_graph,
+    save_graph,
+)
+
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
 
 def _parse_offset(raw: str) -> tuple[int, int]:
@@ -25,32 +34,7 @@ def _parse_offset(raw: str) -> tuple[int, int]:
         raise argparse.ArgumentTypeError("offset must be written as X,Y") from exc
 
 
-def _load_graph(path: Path) -> dict[str, Any]:
-    graph = json.loads(path.read_text(encoding="utf-8"))
-    return validate_graph(graph)
-
-
-def _write_render(graph: dict[str, Any], fmt: str, output: Path) -> list[Path]:
-    output.mkdir(parents=True, exist_ok=True)
-    written: list[Path] = []
-    if fmt in {"canvas", "both"}:
-        path = output / f"{_slug(graph.get('title', 'diagram'))}.canvas"
-        path.write_text(dumps_canvas(graph), encoding="utf-8")
-        written.append(path)
-    if fmt in {"mermaid", "both"}:
-        path = output / f"{_slug(graph.get('title', 'diagram'))}.md"
-        path.write_text(render_mermaid(graph), encoding="utf-8")
-        written.append(path)
-    return written
-
-
-def _slug(value: str) -> str:
-    import re
-    slug = re.sub(r"[^\w\-]+", "-", value, flags=re.UNICODE).strip("-").lower()
-    return slug or "diagram"
-
-
-def _report_warnings(graph: dict[str, Any]) -> None:
+def _report_warnings(graph: dict) -> None:
     for message in collect_warnings(graph):
         print(f"WARN: {message}", file=sys.stderr)
 
@@ -87,7 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     render = sub.add_parser("render", help="Render an edited graph.json")
     render.add_argument("graph", type=Path)
-    render.add_argument("--format", choices=["canvas", "mermaid", "both"], default="both")
+    render.add_argument(
+        "--format", default="both",
+        help="Output format name, or a comma-joined list / 'both' (built-in: canvas, mermaid; "
+             "custom renderers registered in-process are also accepted)",
+    )
     render.add_argument("--output-dir", type=Path, default=Path("output"))
 
     batch = sub.add_parser("batch", help="Run a JSON manifest for existing workflows")
@@ -106,7 +94,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--output-dir", type=Path, default=Path("build"))
     run.add_argument("--title", default=None)
     run.add_argument("--kind", choices=["auto", "mindmap", "process", "graph", "matrix"], default="auto")
-    run.add_argument("--format", choices=["canvas", "mermaid", "both"], default="both")
+    run.add_argument(
+        "--format", default="both",
+        help="Output format name, or a comma-joined list / 'both' (built-in: canvas, mermaid)",
+    )
     align = run.add_mutually_exclusive_group()
     align.add_argument("--offset", type=_parse_offset, default=None,
                        help="For two overlapping images, place image 2 at X,Y relative to image 1")
@@ -135,18 +126,21 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "extract":
-            graph = extract_graph(args.images, title=args.title, kind=args.kind)
-            validate_graph(graph)
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(json.dumps(graph, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            print(f"Graph JSON: {args.output}")
+            graph = DiagramPipeline(PipelineConfig()).extract(
+                args.images, title=args.title, kind=args.kind
+            )
+            graph_path = save_graph(graph, args.output)
+            print(f"Graph JSON: {graph_path}")
             _report_warnings(graph)
             return 0
 
         if args.command == "render":
-            graph = _load_graph(args.graph)
+            graph = load_graph(args.graph)
             _report_warnings(graph)
-            for path in _write_render(graph, args.format, args.output_dir):
+            result = DiagramPipeline().render(
+                graph, formats=args.format, output_dir=args.output_dir
+            )
+            for path in result.output_paths.values():
                 print(path)
             return 0
 
@@ -160,6 +154,13 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if report["failed"] == 0 else 2
 
         if args.command == "serve":
+            if args.host not in LOOPBACK_HOSTS and not os.getenv("IMG2DIAGRAM_SERVICE_TOKEN"):
+                # Without a token, a public bind is an open proxy onto a paid
+                # vision API: anyone who can reach the port can spend the key.
+                raise RuntimeError(
+                    "Refusing to listen on a non-loopback address without "
+                    "IMG2DIAGRAM_SERVICE_TOKEN; set the token or bind 127.0.0.1"
+                )
             try:
                 import fastapi  # noqa: F401 - verify optional API dependency before starting
                 import multipart  # noqa: F401 - FastAPI's multipart upload parser
@@ -176,28 +177,29 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "run":
-            image_paths = list(args.images)
+            merge_options = None
             if args.offset is not None or args.auto_stitch:
-                if len(image_paths) != 2:
-                    raise ValueError("--offset/--auto-stitch currently expects exactly two images")
-                merged_path = args.output_dir / "merged-input.png"
-                dx, dy = merge_pair(
-                    image_paths[0], image_paths[1], merged_path,
-                    offset=args.offset,
-                    prefer_second_from_y=args.prefer_second_from_y,
-                    clear_uncovered=args.clear_uncovered,
-                    crop_bottom=args.crop_bottom,
-                )
-                print(f"Merged input: {merged_path} (offset {dx},{dy})")
-                image_paths = [merged_path]
-            graph = extract_graph(image_paths, title=args.title, kind=args.kind)
-            validate_graph(graph)
-            args.output_dir.mkdir(parents=True, exist_ok=True)
-            graph_path = args.output_dir / "graph.json"
-            graph_path.write_text(json.dumps(graph, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            print(f"Graph JSON: {graph_path}")
-            _report_warnings(graph)
-            for path in _write_render(graph, args.format, args.output_dir):
+                merge_options = {
+                    "offset": args.offset,
+                    "prefer_second_from_y": args.prefer_second_from_y,
+                    "clear_uncovered": args.clear_uncovered,
+                    "crop_bottom": args.crop_bottom,
+                }
+            result = DiagramPipeline().run(
+                args.images,
+                title=args.title,
+                kind=args.kind,
+                formats=args.format,
+                output_dir=args.output_dir,
+                merge=merge_options,
+            )
+            if result.merged_image:
+                offset = result.merge_offset or (0, 0)
+                print(f"Merged input: {result.merged_image} (offset {offset[0]},{offset[1]})")
+            if result.graph_path:
+                print(f"Graph JSON: {result.graph_path}")
+            _report_warnings(result.graph)
+            for path in result.output_paths.values():
                 print(path)
             return 0
     except Exception as exc:  # noqa: BLE001 - CLI 顶层边界：任何异常都转成退出码 2，不吞栈外错误信息

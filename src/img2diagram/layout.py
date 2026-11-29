@@ -12,6 +12,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from .schema import int_field
+
 DIRECTIONS = ("LR", "RL", "TB", "BT")
 
 
@@ -91,7 +93,7 @@ def plan_positions(graph: dict[str, Any]) -> LayoutPlan:
             else:
                 default_x, default_y = 80 + level * 460, 80 + row * 220
             plan.positions[node["id"]] = (
-                int(node.get("x", default_x)),
-                int(node.get("y", default_y)),
+                int_field(node, "x", int(default_x)),
+                int_field(node, "y", int(default_y)),
             )
     return plan

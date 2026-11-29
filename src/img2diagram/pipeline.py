@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .extract import extract_graph
+from .extract import ExtractTimeout, extract_graph
 from .merge import merge_pair
 from .registry import get_renderer, list_renderers
 from .schema import has_cycle, validate_graph
@@ -34,6 +34,10 @@ class ExtractionError(PipelineError):
     """Raised when graph extraction fails."""
 
 
+class ExtractionTimeout(ExtractionError):
+    """Raised when the vision endpoint does not answer within the configured timeout."""
+
+
 class RenderingError(PipelineError):
     """Raised when graph validation or rendering fails."""
 
@@ -43,7 +47,7 @@ class PipelineConfig:
     """Runtime configuration; omitted model credentials are read from env vars."""
 
     base_url: str | None = None
-    api_key: str | None = None
+    api_key: str | None = field(default=None, repr=False)
     model: str | None = None
     timeout: float = 300.0
     verify_tls: bool = True
@@ -72,7 +76,8 @@ class PipelineResult:
         return result
 
 
-def _normalise_formats(formats: str | Iterable[str]) -> tuple[str, ...]:
+def normalise_formats(formats: str | Iterable[str]) -> tuple[str, ...]:
+    """Expand ``both`` and reject unknown formats before any expensive work."""
     values = (formats,) if isinstance(formats, str) else tuple(formats)
     if not values:
         raise InputError("At least one output format is required")
@@ -88,9 +93,14 @@ def _normalise_formats(formats: str | Iterable[str]) -> tuple[str, ...]:
     return normalised
 
 
-def _slug(value: str) -> str:
+def slugify(value: str) -> str:
+    """Filesystem-safe basename shared by the API, CLI and batch runner."""
     slug = re.sub(r"[^\w\-]+", "-", value, flags=re.UNICODE).strip("-._").lower()
     return slug or "diagram"
+
+
+# Backwards-compatible alias for internal callers that predate the rename.
+_slug = slugify
 
 
 def collect_warnings(graph: Mapping[str, Any]) -> list[str]:
@@ -102,9 +112,15 @@ def collect_warnings(graph: Mapping[str, Any]) -> list[str]:
         undirected = [edge for edge in graph.get("edges", []) if not edge.get("directed", True)]
         if undirected:
             warnings.append(f"{len(undirected)} 条无向边按无箭头连接渲染")
-        no_coords = all(node.get("x") is None and node.get("y") is None for node in graph.get("nodes", []))
-        if has_cycle(dict(graph)) and no_coords:
-            warnings.append("检测到环状关系且缺少坐标，已改用网格布局，连线方向为估算结果")
+        nodes = graph.get("nodes", [])
+        positioned = [node.get("x") is not None or node.get("y") is not None for node in nodes]
+        if has_cycle(dict(graph)):
+            if not any(positioned):
+                warnings.append("检测到环状关系且缺少坐标，已改用网格布局，连线方向为估算结果")
+            elif not all(positioned):
+                warnings.append(
+                    "检测到环状关系且部分节点缺少坐标，缺失节点按估算位置摆放，可能与手动坐标重叠"
+                )
     return warnings
 
 
@@ -144,7 +160,7 @@ def render_graph(
     graph: Mapping[str, Any], formats: str | Iterable[str] = ("canvas", "mermaid")
 ) -> dict[str, str]:
     """Render a graph into in-memory artifacts without touching the filesystem."""
-    selected = _normalise_formats(formats)
+    selected = normalise_formats(formats)
     try:
         validated = validate_graph(dict(graph))
         result: dict[str, str] = {}
@@ -203,6 +219,8 @@ class DiagramPipeline:
                 verify_tls=self.config.verify_tls,
             )
             return validate_graph(graph)
+        except ExtractTimeout as exc:
+            raise ExtractionTimeout(str(exc)) from exc
         except Exception as exc:
             if isinstance(exc, PipelineError):
                 raise
@@ -253,6 +271,8 @@ class DiagramPipeline:
         `merge` accepts the arguments of :func:`merge_pair` except image paths
         and output path, for example ``{"offset": (40, 120)}``.
         """
+        # Validate the cheap, synchronous options before any paid model call.
+        selected_formats = normalise_formats(formats)
         paths = [Path(path) for path in images]
         if not paths:
             raise InputError("At least one input image is required")
@@ -274,7 +294,7 @@ class DiagramPipeline:
             merged_image = str(merged_path.resolve())
 
         graph = self.extract(paths, title=title, kind=kind)
-        result = self.render(graph, formats=formats, output_dir=output_root, basename=basename)
+        result = self.render(graph, formats=selected_formats, output_dir=output_root, basename=basename)
         result.merged_image = merged_image
         result.merge_offset = merge_offset
         if output_root is not None:
@@ -300,5 +320,6 @@ def render_file(
     output_dir: str | Path | None = None,
 ) -> PipelineResult:
     """Load a graph JSON file and render it through the public API."""
+    selected = normalise_formats(formats)
     graph = load_graph(graph_path)
-    return DiagramPipeline().render(graph, formats=formats, output_dir=output_dir)
+    return DiagramPipeline().render(graph, formats=selected, output_dir=output_dir)

@@ -87,3 +87,47 @@ def test_http_api_can_require_bearer_token():
     )
     assert authorised.status_code == 200
     assert client.get("/health").status_code == 200
+
+
+def test_http_api_returns_401_for_non_ascii_authorization_header():
+    graph = json.loads((ROOT / "samples/spring-mvc/graph.json").read_text(encoding="utf-8"))
+    client = TestClient(create_app(service_token="integration-test-token"))
+    response = client.post(
+        "/v1/diagrams/render",
+        json={"graph": graph},
+        # 用原始字节绕过 httpx 客户端对非 ASCII 头的编码限制
+        headers={"Authorization": b"Bearer \xe9"},
+    )
+    # compare_digest 只接受 ASCII str；编码成字节后非 ASCII 请求应得 401 而不是 500
+    assert response.status_code == 401
+
+
+def test_http_convert_validates_format_before_extraction():
+    class StubPipeline(DiagramPipeline):
+        def extract(self, images, *, title=None, kind="auto"):
+            raise AssertionError("extraction must not run for an invalid format")
+
+    client = TestClient(create_app(StubPipeline()))
+    response = client.post(
+        "/v1/diagrams/convert",
+        data={"formats": "canvs"},
+        files={"files": ("roadmap.png", b"test-upload", "image/png")},
+    )
+    assert response.status_code == 400
+    assert "canvs" in response.json()["detail"]
+
+
+def test_http_convert_maps_upstream_failure_to_502():
+    from img2diagram import ExtractionError
+
+    class FailingPipeline(DiagramPipeline):
+        def extract(self, images, *, title=None, kind="auto"):
+            raise ExtractionError("upstream returned HTTP 500")
+
+    client = TestClient(create_app(FailingPipeline()))
+    response = client.post(
+        "/v1/diagrams/convert",
+        data={"formats": "mermaid"},
+        files={"files": ("roadmap.png", b"test-upload", "image/png")},
+    )
+    assert response.status_code == 502

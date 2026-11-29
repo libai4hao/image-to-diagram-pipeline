@@ -2,9 +2,47 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageOps
+
+RATIO_TEST = 0.72
+
+
+def _load_flattened(path: Path) -> Image.Image:
+    """Read an image, honour its EXIF orientation and flatten transparency.
+
+    ``Image.open`` keeps the file handle; the context manager makes sure it is
+    released. Converting RGBA straight to RGB would paint transparent pixels
+    black, so transparent areas are composited onto white instead.
+    """
+    with Image.open(path) as source:
+        image = ImageOps.exif_transpose(source)
+        if image.mode == "RGB":
+            return image.copy()
+        rgba = image.convert("RGBA")
+        backdrop = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        return Image.alpha_composite(backdrop, rgba).convert("RGB")
+
+
+def filter_ratio_matches(pairs: Sequence[Sequence[Any]], ratio: float = RATIO_TEST) -> list[Any]:
+    """Apply Lowe's ratio test, tolerating neighbour lists shorter than two.
+
+    OpenCV returns ``[best]`` (not ``[best, second]``) when a descriptor has
+    only one neighbour; unpacking that pair blindly raises ``ValueError`` on
+    sparse screenshots.
+    """
+    good: list[Any] = []
+    for pair in pairs:
+        if len(pair) < 2:
+            continue
+        best, second = pair[0], pair[1]
+        if best.distance < ratio * second.distance:
+            good.append(best)
+    return good
 
 
 def estimate_translation(image_a: Path, image_b: Path) -> tuple[int, int]:
@@ -36,7 +74,7 @@ def estimate_translation(image_a: Path, image_b: Path) -> tuple[int, int]:
 
     matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
     pairs = matcher.knnMatch(desc_b, desc_a, k=2)
-    good = [m for m, n in pairs if m.distance < 0.72 * n.distance]
+    good = filter_ratio_matches(pairs)
     if len(good) < 8:
         raise RuntimeError(
             f"Only {len(good)} matching features found; supply a manual --offset."
@@ -56,9 +94,7 @@ def estimate_translation(image_a: Path, image_b: Path) -> tuple[int, int]:
         raise RuntimeError("Could not find a reliable screenshot alignment")
 
     scale = (matrix[0, 0] ** 2 + matrix[1, 0] ** 2) ** 0.5
-    rotation = abs(float(__import__("math").degrees(__import__("math").atan2(
-        matrix[1, 0], matrix[0, 0]
-    ))))
+    rotation = abs(math.degrees(math.atan2(matrix[1, 0], matrix[0, 0])))
     if not 0.95 <= scale <= 1.05 or rotation > 2.0:
         raise RuntimeError(
             f"Images appear to have different zoom/rotation (scale={scale:.3f}, "
@@ -88,8 +124,8 @@ def merge_pair(
     if offset is None:
         offset = estimate_translation(image_a, image_b)
     dx, dy = offset
-    a = Image.open(image_a).convert("RGB")
-    b = Image.open(image_b).convert("RGB")
+    a = _load_flattened(image_a)
+    b = _load_flattened(image_b)
     min_x, min_y = min(0, dx), min(0, dy)
     max_x, max_y = max(a.width, dx + b.width), max(a.height, dy + b.height)
     # Avoid a one-pixel frame/cursor at (0, 0); sample just inside the image.

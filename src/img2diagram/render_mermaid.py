@@ -36,19 +36,21 @@ def _mindmap_label(text: Any) -> str:
 
 
 def _mermaid_ids(graph: dict[str, Any]) -> dict[str, str]:
-    """Map original node ids to collision-free Mermaid ids.
+    """Map original node ids to collision-free, keyword-safe Mermaid ids.
 
-    ``node-1`` and ``node_1`` both sanitise to ``node_1``, so a short hash of the
-    original id is appended whenever the sanitised form is already taken.
+    Every id is prefixed with ``n_``. Mermaid reserves ``end`` (and treats
+    ``graph``, ``subgraph``, ``style``, ``class``, ``click`` specially), and
+    bare numeric-prefixed identifiers are invalid; a uniform prefix removes
+    both classes of failure instead of special-casing each keyword.
+
+    ``node-1`` and ``node_1`` still both sanitise to ``node_1`` after the
+    prefix, so a short hash of the original id is appended on collision.
     """
     mapping: dict[str, str] = {}
     used: set[str] = set()
     for node in graph["nodes"]:
-        base = re.sub(r"[^A-Za-z0-9_]", "_", node["id"])
-        if not base:
-            base = "node"
-        if base[0].isdigit():
-            base = "n_" + base
+        base = re.sub(r"[^A-Za-z0-9_]", "_", node["id"]).strip("_") or "node"
+        base = f"n_{base}"
         candidate = base
         if candidate in used:
             digest = hashlib.sha1(node["id"].encode()).hexdigest()[:6]
@@ -139,9 +141,13 @@ def render_mermaid(graph: dict[str, Any]) -> str:
         source = node_ids[edge["from"]]
         target = node_ids[edge["to"]]
         label = edge.get("label")
+        directed = edge.get("directed", True)
         if label:
-            lines.append(f'  {source} -->|"{_escape(label)}"| {target}')
-        elif edge.get("directed", True):
+            # `-->|"text"|` is always an arrow, so undirected labelled edges
+            # need the plain link form `---|"text"|`; warnings promise no arrow.
+            arrow = "-->" if directed else "---"
+            lines.append(f'  {source} {arrow}|"{_escape(label)}"| {target}')
+        elif directed:
             lines.append(f"  {source} --> {target}")
         else:
             lines.append(f"  {source} --- {target}")

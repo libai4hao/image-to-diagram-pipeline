@@ -3,6 +3,7 @@
 from .pipeline import (
     DiagramPipeline,
     ExtractionError,
+    ExtractionTimeout,
     InputError,
     PipelineConfig,
     PipelineError,
@@ -10,9 +11,11 @@ from .pipeline import (
     RenderingError,
     convert_images,
     load_graph,
+    normalise_formats,
     render_file,
     render_graph,
     save_graph,
+    slugify,
 )
 from .registry import (
     RendererRegistrationError,
@@ -22,11 +25,12 @@ from .registry import (
 )
 from .schema import GraphValidationError, validate_graph
 
-__version__ = "0.3.2"
+__version__ = "0.3.3"
 
 __all__ = [
     "DiagramPipeline",
     "ExtractionError",
+    "ExtractionTimeout",
     "GraphValidationError",
     "InputError",
     "PipelineConfig",
@@ -37,10 +41,12 @@ __all__ = [
     "convert_images",
     "list_renderers",
     "load_graph",
+    "normalise_formats",
     "register_renderer",
     "render_file",
     "render_graph",
     "save_graph",
+    "slugify",
     "unregister_renderer",
     "validate_graph",
 ]

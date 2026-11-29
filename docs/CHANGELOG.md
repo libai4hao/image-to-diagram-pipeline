@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.3 - Review Fixes
+
+对 0.3.2 复审报告的逐条修复：把「校验器允许、渲染器处理不了」的缺口补齐，并加固提取、合并、批处理与 HTTP 边界。
+
+- **空坐标崩溃**：视觉模型常把可选字段写成 `null`。`x/y/width/height` 为 `null` 时，`int(None)` 会直接抛 `TypeError`。现在 `int_field()` 把 `null`、`NaN`、`±inf` 一律当作“未提供”并回退默认值；校验器同时改为只接受有限数值，`NaN`/`inf` 在校验阶段就报 `GraphValidationError`。
+- **带标签的无向边多出箭头**：`render_mermaid` 此前只看是否存在标签就输出 `-->|"rel"|`，忽略了 `directed: false`，与 `collect_warnings()` 的“无箭头”承诺矛盾。现在无向边输出 `---|"rel"|`。
+- **保留字节点 ID**：`end`、`graph`、`subgraph`、`style`、`class`、`click` 是 Mermaid 关键字，裸用会破坏流程图。`_mermaid_ids()` 改为统一加 `n_` 前缀，顺带去掉“数字开头”特判，ID 碰撞哈希逻辑保留。
+- **Canvas 色值类型**：JSON Canvas 规范要求颜色是字符串。整型 `color: 3` 不再原样输出为数字，`color: null` 也不再写成 `"color": null`，而是省略字段或回退预设色。
+- **格式校验前置**：`DiagramPipeline.run()`、`render_file()` 与 `POST /v1/diagrams/convert` 现在先校验 `formats`，传错参数（如 `canvs`）不会先消耗一次计费的视觉模型调用。
+- **API Key 泄露**：`PipelineConfig.api_key` 改为 `field(repr=False)`，`repr(config)` 与异常栈不再打印密钥。
+- **Authorization 非 ASCII 崩溃**：`secrets.compare_digest` 只接受 ASCII 字符串，非 ASCII 请求头会让鉴权返回 500。比对改为字节级，正常返回 401。
+- **ORB 匹配对少于两个邻点**：`knnMatch` 在描述子稀疏时返回单元素列表，原列表推导解包会抛 `ValueError`。抽出 `filter_ratio_matches()`，跳过不足两项的匹配对。
+- **提取健壮性**：容忍模型把 JSON 包在 ```json 围栏或前后夹带说明文字（先就地剥离，不额外消耗调用）；首次解析失败时用更严格的系统提示重试一次；HTTP 错误带上响应体摘要，不再被 `raise_for_status()` 丢弃；响应结构异常给出可读报错而非裸 `KeyError`；默认端点指向 `api.openai.com` 且未配 Key 时明确提示 `OPENAI_API_KEY`，不再用 `"ollama"` 占位换来困惑的 401；显式请求了 `kind` 而模型返回其他类型时直接报错。
+- **HTTP 状态码语义**：上游提取失败由 422 改为 502，超时为 504，格式/参数错误为 400；未预期异常的 500 响应不再回显 `str(exc)`（原信息可能包含上游地址），改为服务端记录日志。
+- **非回环地址保护**：`img2diagram serve` 在未设置 `IMG2DIAGRAM_SERVICE_TOKEN` 时拒绝绑定非 loopback 地址，避免把计费模型变成开放代理。
+- **合并模块**：`Image.open` 句柄改为上下文管理；按 EXIF 方向校正；RGBA 透明区域改为合成到白底而不是变黑；`__import__("math")` 换回头部 `import math`。
+- **批处理安全**：任务 `id` 拼进输出目录前做路径片段清洗，`../../x` 不再逃出 manifest 目录；重复 `id`、`images` 不是数组、`graph` 不是字符串都会在校验阶段被拒。
+- **布局警告**：环状关系图只给了部分坐标时，`collect_warnings()` 用 `all()` 判断导致漏报；现在区分“全部缺坐标（网格回退）”和“部分缺坐标（估算位置可能重叠）”。
+- **Canvas 文本转义**：分支卡片文本与矩阵卡片统一 HTML 转义；列表项内的换行折叠为空格，避免破坏 Markdown 列表结构。
+- **CLI 收敛**：`cli.py` 不再重复实现提取/渲染/合并，改为薄封装 `DiagramPipeline`；`_slug` 与流水线共用 `slugify()`（此前 CLI 少剔除 `._`，同名标题落盘不一致）；`--format` 不再写死 choices，进程内注册的自定义 renderer 也可用；CLI 合并图路径统一为 `{output_dir}/_work/merged-input.png`，与 API 一致。
+- **回归测试**：`tests/test_correctness.py` 与 `tests/test_batch_api.py` 新增 20 项，覆盖空坐标、非有限数、无向标签边、保留字 ID、色值类型、`repr`、格式前置校验、非 ASCII 鉴权、上游 502、批处理路径穿越与重复 ID、ORB 单邻点、JSON 围栏与重试。测试总数 73 → 93。
+
 ## 0.3.2 - Correctness & Reliability
 
 纯质量版本：不新增功能模块，只修正确性缺陷、补齐契约校验和回归测试。

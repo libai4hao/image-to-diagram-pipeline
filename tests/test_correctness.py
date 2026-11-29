@@ -1,6 +1,7 @@
-"""Regression tests for the v0.3.2 correctness fixes."""
+"""Regression tests for the correctness fixes (v0.3.2 → v0.3.3)."""
 
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pytest
 from img2diagram import (
     DiagramPipeline,
     GraphValidationError,
+    InputError,
     PipelineConfig,
     load_graph,
 )
@@ -57,7 +59,7 @@ def test_mermaid_ids_do_not_collide_for_sanitised_names():
     )
     validate_graph(graph)
     mermaid = render_mermaid(graph)
-    lines = [line.strip() for line in mermaid.splitlines() if line.strip().startswith("node")]
+    lines = [line.strip() for line in mermaid.splitlines() if line.strip()]
     node_lines = [line for line in lines if '"A"' in line or '"B"' in line]
     assert len({line.split("[")[0] for line in node_lines}) == 2
     edge_line = next(line for line in lines if "-->" in line)
@@ -333,7 +335,259 @@ def test_registry_still_allows_distinct_extensions():
         unregister_renderer("drawio")
 
 
-# ---------------------------------------------------------------- packaging
+# ------------------------------------------------- null / non-finite coordinates
+def test_null_coordinates_fall_back_to_defaults_in_mindmap():
+    graph = {
+        "schema_version": "1.0",
+        "title": "T",
+        "kind": "mindmap",
+        "root": "r",
+        "nodes": [
+            {"id": "r", "label": "R", "x": None, "y": None, "width": None, "height": None},
+            {"id": "c", "label": "C", "parent": "r", "x": None, "y": None},
+        ],
+    }
+    validate_graph(graph)
+    canvas = render_canvas(graph)
+    for node in canvas["nodes"]:
+        assert isinstance(node["x"], int) and isinstance(node["y"], int)
+        assert isinstance(node["width"], int) and isinstance(node["height"], int)
+
+
+def test_null_coordinates_fall_back_to_defaults_in_process():
+    graph = _graph(
+        [{"id": "a", "label": "A", "x": None, "y": None}, {"id": "b", "label": "B", "y": None}],
+        [{"from": "a", "to": "b"}],
+    )
+    validate_graph(graph)
+    canvas = render_canvas(graph)
+    assert len(canvas["nodes"]) == 2
+    assert all(isinstance(node["x"], int) for node in canvas["nodes"])
+
+
+def test_non_finite_coordinates_are_rejected():
+    graph = _graph([{"id": "a", "label": "A", "x": float("nan")}], [])
+    with pytest.raises(GraphValidationError, match="finite"):
+        validate_graph(graph)
+
+
+# --------------------------------------------------- Mermaid labels / reserved ids
+def test_mermaid_labelled_undirected_edge_has_no_arrow():
+    graph = _graph(
+        [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+        [{"from": "a", "to": "b", "label": "rel", "directed": False}],
+    )
+    validate_graph(graph)
+    mermaid = render_mermaid(graph)
+    assert '---|"rel"|' in mermaid
+    assert "-->|" not in mermaid
+
+
+def test_mermaid_reserved_node_ids_are_prefixed():
+    graph = _graph(
+        [
+            {"id": "end", "label": "End"},
+            {"id": "graph", "label": "Graph"},
+            {"id": "subgraph", "label": "Sub"},
+            {"id": "2start", "label": "Two"},
+        ],
+        [{"from": "end", "to": "graph"}],
+    )
+    validate_graph(graph)
+    mermaid = render_mermaid(graph)
+    assert re.search(r"(?m)^\s*(end|graph|subgraph|style|class|click)\[", mermaid) is None
+    assert '  n_end["End"]' in mermaid
+    assert '  n_2start["Two"]' in mermaid
+
+
+# ---------------------------------------------------------- Canvas colour typing
+def test_canvas_colour_is_always_a_string():
+    graph = {
+        "schema_version": "1.0",
+        "title": "T",
+        "kind": "mindmap",
+        "root": "r",
+        "nodes": [
+            {"id": "r", "label": "R", "color": 3},
+            {"id": "c", "label": "C", "parent": "r", "color": "5"},
+        ],
+    }
+    validate_graph(graph)
+    canvas = render_canvas(graph)
+    assert canvas["nodes"][0]["color"] == "3"
+    assert canvas["nodes"][1]["color"] == "5"
+    assert all(isinstance(node["color"], str) for node in canvas["nodes"] if "color" in node)
+
+
+def test_canvas_omits_null_colour_instead_of_emitting_null():
+    graph = _graph([{"id": "a", "label": "A", "color": None}], [])
+    validate_graph(graph)
+    assert "color" not in render_canvas(graph)["nodes"][0]
+
+
+# ------------------------------------------------------------ config / validation
+def test_pipeline_config_repr_hides_api_key():
+    assert "sk-SECRET" not in repr(PipelineConfig(api_key="sk-SECRET"))
+
+
+def test_run_rejects_unknown_format_before_calling_the_model(tmp_path, monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError("extraction must not run for an invalid format")
+
+    monkeypatch.setattr("img2diagram.pipeline.extract_graph", fail)
+    image = tmp_path / "input.png"
+    image.write_bytes(b"placeholder")
+    with pytest.raises(InputError, match="Unsupported output format"):
+        DiagramPipeline().run([image], formats="canvs")
+
+
+# --------------------------------------------------------------- batch hardening
+def test_batch_rejects_duplicate_job_ids(tmp_path):
+    from img2diagram.batch import BatchError, run_manifest
+
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"manifest_version": 1, "jobs": [{"id": "dup", "graph": "a.json"},
+                                                   {"id": "dup", "graph": "b.json"}]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(BatchError, match="Duplicate job id"):
+        run_manifest(manifest)
+
+
+def test_batch_job_id_cannot_escape_the_manifest_directory(tmp_path):
+    from img2diagram.batch import run_manifest
+
+    sample = ROOT / "samples/swot-flat-management/graph.json"
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"manifest_version": 1, "jobs": [{"id": "../../evil", "graph": str(sample)}]}),
+        encoding="utf-8",
+    )
+    report = run_manifest(manifest)
+    assert report["succeeded"] == 1
+    assert (tmp_path / "build" / "evil" / "graph.json").is_file()
+    assert not (tmp_path.parent / "evil").exists()
+
+
+def test_batch_rejects_images_that_are_not_an_array(tmp_path):
+    from img2diagram.batch import run_manifest
+
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"manifest_version": 1, "jobs": [{"id": "one", "images": "a.png"}]}),
+        encoding="utf-8",
+    )
+    report = run_manifest(manifest)
+    assert report["failed"] == 1
+    assert "non-empty array" in report["results"][0]["error"]
+
+
+# ------------------------------------------------------------------- merge guards
+def test_merge_ratio_filter_tolerates_single_neighbour_pairs():
+    from img2diagram.merge import filter_ratio_matches
+
+    class Match:
+        def __init__(self, distance):
+            self.distance = distance
+
+    pairs = [[Match(10), Match(40)], [Match(5)], [Match(20), Match(20)]]
+    assert len(filter_ratio_matches(pairs)) == 1
+
+
+# ------------------------------------------------------------------ extractor IO
+def _fake_response(content: str):
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": content}}]}
+
+    return FakeResponse()
+
+
+def _png(tmp_path):
+    from PIL import Image
+
+    path = tmp_path / "diagram.png"
+    Image.new("RGB", (16, 16), "white").save(path)
+    return path
+
+
+def test_extractor_strips_markdown_fence_without_a_second_call(tmp_path, monkeypatch):
+    from img2diagram.extract import extract_graph
+
+    graph = json.loads((ROOT / "samples/spring-mvc/graph.json").read_text(encoding="utf-8"))
+    fenced = "```json\n" + json.dumps(graph, ensure_ascii=False) + "\n```"
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append(kwargs)
+        return _fake_response(fenced)
+
+    monkeypatch.setattr("img2diagram.extract.requests.post", fake_post)
+    result = extract_graph(
+        [_png(tmp_path)], kind="process", api_key="local", base_url="http://localhost:11434/v1",
+        model="vision-test",
+    )
+    assert result["kind"] == "process"
+    assert len(calls) == 1
+
+
+def test_extractor_retries_once_with_stricter_instructions(tmp_path, monkeypatch):
+    from img2diagram.extract import extract_graph
+
+    graph = json.loads((ROOT / "samples/spring-mvc/graph.json").read_text(encoding="utf-8"))
+    replies = ["I cannot help with that.", json.dumps(graph, ensure_ascii=False)]
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append(kwargs)
+        return _fake_response(replies.pop(0))
+
+    monkeypatch.setattr("img2diagram.extract.requests.post", fake_post)
+    result = extract_graph(
+        [_png(tmp_path)], kind="auto", api_key="local", base_url="http://localhost:11434/v1",
+        model="vision-test",
+    )
+    assert result["kind"] == "process"
+    assert len(calls) == 2
+    assert "previous answer could not be parsed" in calls[1]["json"]["messages"][0]["content"]
+
+
+def test_extractor_reports_upstream_error_body(tmp_path, monkeypatch):
+    import requests
+
+    from img2diagram.extract import ExtractError, extract_graph
+
+    class ErrorResponse:
+        status_code = 401
+        text = "invalid api key"
+
+        def raise_for_status(self):
+            raise requests.HTTPError("401 Client Error")
+
+    monkeypatch.setattr("img2diagram.extract.requests.post", lambda *a, **k: ErrorResponse())
+    with pytest.raises(ExtractError, match="invalid api key"):
+        extract_graph(
+            [_png(tmp_path)], api_key="bad", base_url="http://localhost:11434/v1",
+            model="vision-test",
+        )
+
+
+def test_extractor_requires_a_key_for_the_hosted_openai_endpoint(tmp_path, monkeypatch):
+    from img2diagram.extract import ExtractError, extract_graph
+
+    posted = []
+    monkeypatch.setattr("img2diagram.extract.requests.post", lambda *a, **k: posted.append(k))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(ExtractError, match="OPENAI_API_KEY"):
+        extract_graph([_png(tmp_path)], model="vision-test", base_url="https://api.openai.com/v1")
+    assert posted == []
+
+
+# ----------------------------------------------------------------- packaging
 def test_packaged_schema_copy_matches_repository_schema():
     repo_schema = ROOT / "schemas" / "graph.schema.json"
     packaged = ROOT / "src" / "img2diagram" / "schemas" / "graph.schema.json"

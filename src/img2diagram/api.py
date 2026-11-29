@@ -4,6 +4,7 @@ Install with ``pip install image-to-diagram-pipeline[api]`` and expose this
 application only on a trusted network or behind an authenticated reverse proxy.
 """
 
+import logging
 import os
 import secrets
 import tempfile
@@ -14,11 +15,17 @@ from typing import Any
 from . import __version__
 from .pipeline import (
     DiagramPipeline,
+    ExtractionError,
+    ExtractionTimeout,
+    InputError,
     PipelineConfig,
     PipelineError,
     collect_warnings,
+    normalise_formats,
     render_graph,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(
@@ -48,7 +55,12 @@ def create_app(
         if expected_token and request.url.path.startswith("/v1/"):
             supplied = request.headers.get("authorization", "")
             expected = f"Bearer {expected_token}"
-            if not secrets.compare_digest(supplied, expected):
+            # compare_digest only accepts ASCII str; a header such as "Bearer é"
+            # would raise TypeError and turn a 401 into a 500. Compare bytes.
+            matched = secrets.compare_digest(
+                supplied.encode("utf-8", "replace"), expected.encode("utf-8")
+            )
+            if not matched:
                 return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
         return await call_next(request)
 
@@ -75,6 +87,12 @@ def create_app(
     ) -> dict[str, Any]:
         if not files:
             raise HTTPException(status_code=400, detail="At least one image file is required")
+        raw_formats = [item.strip() for item in formats.split(",") if item.strip()]
+        try:
+            # Reject an invalid format before spending a vision-model call.
+            selected = list(normalise_formats(raw_formats))
+        except InputError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         max_file_bytes = 20 * 1024 * 1024
         paths: list[Path] = []
         total_bytes = 0
@@ -94,7 +112,6 @@ def create_app(
                     path = root / f"image-{index}{suffix}"
                     path.write_bytes(content)
                     paths.append(path)
-                selected = [item.strip() for item in formats.split(",") if item.strip()]
                 # 模型请求是同步阻塞调用；放进线程池，避免卡住事件循环
                 graph = await run_in_threadpool(
                     partial(engine.extract, paths, title=title, kind=kind)
@@ -109,9 +126,16 @@ def create_app(
                 }
         except HTTPException:
             raise
+        except ExtractionTimeout as exc:
+            raise HTTPException(status_code=504, detail=str(exc)) from exc
+        except ExtractionError as exc:
+            # Upstream vision failure is a bad gateway, not a bad client request.
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
         except PipelineError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        except Exception:
+            # Never echo str(exc): it can contain upstream URLs or credentials.
+            logger.exception("Unhandled error while converting a diagram")
+            raise HTTPException(status_code=500, detail="Internal server error") from None
 
     return app

@@ -9,7 +9,7 @@ import math
 from typing import Any
 
 from .layout import plan_positions
-from .schema import child_map, safe_hex_color, validate_graph
+from .schema import canvas_color, child_map, int_field, safe_hex_color, validate_graph
 
 
 def _id(prefix: str, value: str) -> str:
@@ -18,23 +18,42 @@ def _id(prefix: str, value: str) -> str:
 
 
 def _html_text(value: Any) -> str:
-    """Escape text that the renderer places inside its own HTML markup."""
-    return html.escape(str(value), quote=True)
+    """Escape text that the renderer places inside its own HTML markup.
+
+    Matrix cards join entries with ``<br/>``/line breaks, so an embedded newline
+    would break the list; collapse it to a space.
+    """
+    text = html.escape(str(value), quote=True)
+    return text.replace("\r", " ").replace("\n", " ")
+
+
+def _markdown_text(value: Any, *, single_line: bool = False) -> str:
+    """Escape label text that is emitted as Markdown in a Canvas card.
+
+    Canvas text is rendered as Markdown and inline HTML is allowed there, so a
+    label copied from an untrusted screenshot must not become live markup.
+    ``single_line`` is used for list items, where a newline would split the item.
+    """
+    text = html.escape(str(value), quote=False).replace("\r\n", "\n").replace("\r", "\n")
+    if single_line:
+        return text.replace("\n", " ")
+    return text
 
 
 def _branch_text(node: dict[str, Any], children: dict[str, list[dict[str, Any]]]) -> str:
-    lines = [f"# {node['label']}"]
+    lines = [f"# {_markdown_text(node['label'])}"]
 
     def walk(parent_id: str, depth: int) -> None:
         for child in children[parent_id]:
-            lines.append("  " * depth + f"- {child['label']}")
+            lines.append("  " * depth + f"- {_markdown_text(child['label'], single_line=True)}")
             if child.get("description"):
-                lines.append("  " * (depth + 1) + f"  - 备注：{child['description']}")
+                note = _markdown_text(child["description"], single_line=True)
+                lines.append("  " * (depth + 1) + f"  - 备注：{note}")
             walk(child["id"], depth + 1)
 
     walk(node["id"], 0)
     if node.get("description"):
-        lines.extend(["", node["description"]])
+        lines.extend(["", _markdown_text(node["description"])])
     return "\n".join(lines)
 
 
@@ -97,7 +116,7 @@ def render_canvas(graph: dict[str, Any]) -> dict[str, Any]:
         }
         for quadrant in graph["quadrants"]:
             x, y = positions[quadrant["position"]]
-            color = quadrant.get("canvas_color")
+            color = canvas_color(quadrant.get("canvas_color"))
             items = []
             for item in quadrant["items"]:
                 label = item if isinstance(item, str) else item["label"]
@@ -114,35 +133,37 @@ def render_canvas(graph: dict[str, Any]) -> dict[str, Any]:
                 "text": text,
                 "x": x,
                 "y": y,
-                "width": int(quadrant.get("width", 500)),
-                "height": int(quadrant.get("height", 420)),
+                "width": int_field(quadrant, "width", 500),
+                "height": int_field(quadrant, "height", 420),
             }
             if color:
-                node["color"] = str(color)
+                node["color"] = color
             nodes.append(node)
     elif graph["kind"] == "mindmap":
         children = child_map(graph)
         root_id = graph["root"]
         root_node = next(n for n in graph["nodes"] if n["id"] == root_id)
         root_canvas_id = _id("node", root_id)
+        root_color = canvas_color(root_node.get("color")) or "4"
         nodes.append({
             "id": root_canvas_id,
             "type": "text",
-            "text": f"# {root_node['label']}",
-            "x": int(root_node.get("x", 1050)),
-            "y": int(root_node.get("y", 860)),
-            "width": int(root_node.get("width", 430)),
-            "height": int(root_node.get("height", 150)),
-            "color": root_node.get("color", "4"),
+            "text": f"# {_markdown_text(root_node['label'])}",
+            "x": int_field(root_node, "x", 1050),
+            "y": int_field(root_node, "y", 860),
+            "width": int_field(root_node, "width", 430),
+            "height": int_field(root_node, "height", 150),
+            "color": root_color,
         })
         branches = children[root_id]
         positions = _mindmap_positions(branches)
         for branch in branches:
             x, y, width, height, side, color = positions[branch["id"]]
-            x = int(branch.get("x", x))
-            y = int(branch.get("y", y))
-            width = int(branch.get("width", width))
-            height = int(branch.get("height", height))
+            x = int_field(branch, "x", x)
+            y = int_field(branch, "y", y)
+            width = int_field(branch, "width", width)
+            height = int_field(branch, "height", height)
+            branch_color = canvas_color(branch.get("color")) or color
             node_canvas_id = _id("node", branch["id"])
             nodes.append({
                 "id": node_canvas_id,
@@ -152,7 +173,7 @@ def render_canvas(graph: dict[str, Any]) -> dict[str, Any]:
                 "y": y,
                 "width": width,
                 "height": height,
-                "color": branch.get("color", color),
+                "color": branch_color,
             })
             root_side = {"top": "top", "bottom": "bottom", "left": "left", "right": "right"}[side]
             opposite = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}[side]
@@ -163,7 +184,7 @@ def render_canvas(graph: dict[str, Any]) -> dict[str, Any]:
                 "toNode": node_canvas_id,
                 "toSide": opposite,
                 "toEnd": "arrow",
-                "color": branch.get("color", color),
+                "color": branch_color,
             })
     else:
         # Explicit coordinates win. Otherwise lay out acyclic graphs by topology
@@ -174,19 +195,25 @@ def render_canvas(graph: dict[str, Any]) -> dict[str, Any]:
         geometry: dict[str, tuple[int, int, int, int]] = {}
         for node in graph["nodes"]:
             x, y = plan.positions[node["id"]]
-            width = int(node.get("width", 300))
-            height = int(node.get("height", 120))
+            width = int_field(node, "width", 300)
+            height = int_field(node, "height", 120)
             geometry[node["id"]] = (x, y, width, height)
-            nodes.append({
+            text = f"# {_markdown_text(node['label'])}"
+            if node.get("description"):
+                text += f"\n\n{_markdown_text(node['description'])}"
+            color = canvas_color(node.get("color"))
+            item = {
                 "id": node_canvas_ids[node["id"]],
                 "type": "text",
-                "text": f"# {node['label']}" + (f"\n\n{node['description']}" if node.get("description") else ""),
+                "text": text,
                 "x": x,
                 "y": y,
                 "width": width,
                 "height": height,
-                **({"color": node["color"]} if node.get("color") else {}),
-            })
+            }
+            if color:
+                item["color"] = color
+            nodes.append(item)
         for index, edge in enumerate(graph.get("edges", [])):
             fallback = plan.fallback_sides(edge["from"], edge["to"])
             from_side, to_side = _connection_sides(

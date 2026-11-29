@@ -6,6 +6,7 @@ import base64
 import json
 import mimetypes
 import os
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ except ModuleNotFoundError:  # 只做 canvas/mermaid 导出时不必安装 reque
 
 REQUESTS_AVAILABLE = requests is not None
 
+DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 
 SYSTEM_PROMPT = """You convert diagrams in images into faithful structured graphs.
 Do not invent missing labels or silently correct the source. Preserve the
@@ -28,6 +30,46 @@ content, and use the clearest occurrence of each label. If a word is uncertain,
 mark it in `uncertain` rather than guessing. Return JSON only, without Markdown
 fences. Use the schema described by the user prompt.
 """
+
+RETRY_SYSTEM_HINT = (
+    "\nThe previous answer could not be parsed. Return one JSON object only: no"
+    " Markdown fences, no commentary before or after it."
+)
+
+_FENCE = re.compile(r"^(?:```(?:json)?)?\s*(.*?)\s*(?:```)?$", re.DOTALL | re.IGNORECASE)
+
+
+class ExtractError(RuntimeError):
+    """Extraction failed: upstream error, unusable payload or malformed JSON."""
+
+
+class ExtractTimeout(ExtractError):
+    """The vision endpoint did not answer within the configured timeout."""
+
+
+class _InvalidGraphJSON(ExtractError):
+    """The model's answer was not a JSON object; retrying is worth one attempt."""
+
+
+def _truncate(value: Any, limit: int = 400) -> str:
+    text = value if isinstance(value, str) else str(value)
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def _strip_json_fence(text: str) -> str:
+    """Recover the JSON object even when the model wraps it in prose or fences."""
+    value = text.strip()
+    match = _FENCE.match(value)
+    if match and match.group(1).strip() != value:
+        value = match.group(1).strip()
+    if value.startswith("{") and value.endswith("}"):
+        return value
+    # Last resort: take the outermost object, which tolerates "Here is the JSON:".
+    start, end = value.find("{"), value.rfind("}")
+    if start != -1 and end > start:
+        return value[start : end + 1]
+    return value
 
 
 def _image_data_url(path: Path) -> str:
@@ -51,6 +93,62 @@ def _image_data_url(path: Path) -> str:
     return f"data:{mime};base64,{encoded}"
 
 
+def _request_text(
+    url: str,
+    headers: dict[str, str],
+    body: dict[str, Any],
+    *,
+    timeout: float,
+    verify_tls: bool,
+) -> str:
+    """POST once and return the assistant message text, with actionable errors."""
+    try:
+        response = requests.post(url, headers=headers, json=body, timeout=timeout, verify=verify_tls)
+    except requests.Timeout as exc:
+        raise ExtractTimeout(f"Vision endpoint timed out after {timeout:g}s: {url}") from exc
+    except requests.RequestException as exc:
+        raise ExtractError(f"Vision endpoint is unreachable ({url}): {exc}") from exc
+
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        status = getattr(response, "status_code", "unknown")
+        detail = _truncate(getattr(response, "text", "") or "")
+        raise ExtractError(
+            f"Vision endpoint rejected the request (HTTP {status}) at {url}: {detail}"
+        ) from exc
+
+    payload: Any = None
+    try:
+        payload = response.json()
+        text = payload["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise ExtractError(
+            f"Vision endpoint returned an unexpected payload at {url}: {_truncate(payload)}"
+        ) from exc
+    if not isinstance(text, str):
+        raise ExtractError(
+            f"Vision endpoint returned non-text content at {url}: {_truncate(text)}"
+        )
+    return text
+
+
+def _decode_graph(text: str) -> dict[str, Any]:
+    candidate = _strip_json_fence(text)
+    try:
+        graph = json.loads(candidate)
+    except json.JSONDecodeError as exc:
+        raise _InvalidGraphJSON(
+            f"Vision model did not return valid JSON: {_truncate(candidate)}"
+        ) from exc
+    if not isinstance(graph, dict):
+        raise _InvalidGraphJSON(
+            f"Vision model returned {type(graph).__name__}, expected a JSON object: "
+            f"{_truncate(candidate)}"
+        )
+    return graph
+
+
 def extract_graph(
     images: Iterable[Path],
     title: str | None = None,
@@ -65,10 +163,9 @@ def extract_graph(
 
     Environment variables: OPENAI_BASE_URL, OPENAI_API_KEY, OPENAI_MODEL.
     Compatible local endpoints (for example, Ollama's OpenAI-compatible API)
-    can be supplied through OPENAI_BASE_URL.
+    can be supplied through OPENAI_BASE_URL; they do not need a real API key.
     """
-    base_url = (base_url or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
-    api_key = api_key or os.getenv("OPENAI_API_KEY") or "ollama"
+    base_url = (base_url or os.getenv("OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL).rstrip("/")
     model = model or os.getenv("OPENAI_MODEL")
     if not model:
         raise RuntimeError("Set OPENAI_MODEL before running image extraction")
@@ -141,26 +238,47 @@ def extract_graph(
             "Vision extraction requires the 'requests' package: "
             "pip install 'image-to-diagram-pipeline[extract]'"
         )
-    response = requests.post(
-        f"{base_url}/chat/completions",
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={
+
+    api_key = api_key or os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        # A silent "ollama" placeholder against the hosted OpenAI API only
+        # produces a confusing 401 further down, so fail with the real cause.
+        if "api.openai.com" in base_url:
+            raise ExtractError(
+                "Set OPENAI_API_KEY (or pass api_key=...) when calling api.openai.com"
+            )
+        api_key = "ollama"
+
+    url = f"{base_url}/chat/completions"
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+
+    def body(retry: bool) -> dict[str, Any]:
+        system = SYSTEM_PROMPT + (RETRY_SYSTEM_HINT if retry else "")
+        return {
             "model": model,
             "temperature": 0,
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": system},
                 {"role": "user", "content": content},
             ],
             "response_format": {"type": "json_object"},
-        },
-        timeout=timeout,
-        verify=verify_tls,
-    )
-    response.raise_for_status()
-    payload = response.json()
-    text = payload["choices"][0]["message"]["content"]
+        }
+
+    text = _request_text(url, headers, body(retry=False), timeout=timeout, verify_tls=verify_tls)
     try:
-        graph = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"Vision model did not return valid JSON: {text[:800]}") from exc
+        graph = _decode_graph(text)
+    except _InvalidGraphJSON:
+        # Some endpoints still ignore response_format and wrap JSON in fences or
+        # prose. One stricter retry is cheaper than failing an already-paid call.
+        text = _request_text(url, headers, body(retry=True), timeout=timeout, verify_tls=verify_tls)
+        try:
+            graph = _decode_graph(text)
+        except _InvalidGraphJSON as exc:
+            raise ExtractError(f"{exc} (retried once)") from exc
+
+    if kind != "auto" and graph.get("kind") != kind:
+        raise ExtractError(
+            f"Vision model returned kind {graph.get('kind')!r}, but {kind!r} was requested. "
+            "Pass kind='auto' to accept the model's classification."
+        )
     return graph

@@ -8,6 +8,7 @@ unique matrix positions).
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -39,6 +40,40 @@ def safe_hex_color(value: Any, fallback: str) -> str:
 
 def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_finite_number(value: Any) -> bool:
+    """Numbers that can safely reach ``int()``: no NaN, no +/-infinity."""
+    return _is_number(value) and math.isfinite(value)
+
+
+def int_field(node: dict[str, Any], field: str, default: int) -> int:
+    """Read an integer-ish layout field, treating null/NaN as "not provided".
+
+    Vision models routinely emit ``"x": null`` for optional coordinates. The
+    validator accepts null (it means "unset"), so renderers must not feed it to
+    ``int()``; this helper keeps that rule in one place.
+    """
+    value = node.get(field)
+    if _is_finite_number(value):
+        return int(value)
+    return default
+
+
+def canvas_color(value: Any) -> str | None:
+    """Normalise an Obsidian Canvas colour to the string the spec requires.
+
+    JSON Canvas stores colours as strings ``"1"``..``"6"``. The validator also
+    accepts bare integers for convenience, and ``None`` means "no colour", so
+    renderers coerce here instead of leaking ``3`` or ``null`` into the output.
+    """
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return value.strip() or None
+    return None
 
 
 def _is_blank_text(value: Any) -> bool:
@@ -82,12 +117,12 @@ def _validate_node(index: int, node: Any, seen_ids: set[str]) -> None:
         raise GraphValidationError(f"nodes[{index}].color must be a Canvas colour 1-6")
     for field in ("x", "y"):
         value = node.get(field)
-        if value is not None and not _is_number(value):
-            raise GraphValidationError(f"nodes[{index}].{field} must be a number")
+        if value is not None and not _is_finite_number(value):
+            raise GraphValidationError(f"nodes[{index}].{field} must be a finite number or null")
     for field in ("width", "height"):
         value = node.get(field)
-        if value is not None and (not _is_number(value) or value <= 0):
-            raise GraphValidationError(f"nodes[{index}].{field} must be a positive number")
+        if value is not None and (not _is_finite_number(value) or value <= 0):
+            raise GraphValidationError(f"nodes[{index}].{field} must be a positive finite number")
 
 
 def _validate_edge(index: int, edge: Any, ids: set[str]) -> None:

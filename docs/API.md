@@ -24,7 +24,7 @@ python -m pip install "image-to-diagram-pipeline[extract]"
 从 Git 仓库安装（将组织和仓库地址替换为实际地址）：
 
 ```powershell
-python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.3.2"
+python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.3.3"
 ```
 
 也可以使用 Git submodule，将本仓库固定到某个 tag 或 commit，再执行 `pip install -e ./vendor/image-to-diagram-pipeline`。
@@ -70,6 +70,8 @@ if ($LASTEXITCODE -ne 0) { throw "Diagram rendering failed" }
 ## 批处理 Manifest
 
 `img2diagram batch examples/workflow-manifest.json` 可在一个现有构建任务中渲染多个已有 graph JSON。Manifest 中的相对路径以 Manifest 所在目录为基准；单个任务可指定 `graph`（只渲染）或 `images`（视觉提取并渲染）。失败默认停止；添加 `--continue-on-error` 可继续其他任务并在报告里列出错误。
+
+任务 `id` 在拼进默认输出目录（`build/<id>`）前会清洗成单个路径片段，`../` 之类的输入不会逃出 manifest 目录；重复 `id`、`images` 不是数组、`graph` 不是字符串都会在执行前被拒。
 
 ```json
 {
@@ -138,11 +140,23 @@ img2diagram serve --host 127.0.0.1 --port 8765
 
 响应包含 `graph`、各格式 artifact 文本和 `warnings`。视觉模型调用是同步阻塞的，路由内通过 `run_in_threadpool` 交给线程池执行，避免并发请求互相堵住事件循环；调用方负责将结果写到自己的存储。
 
-**安全边界：** 默认只绑定 `127.0.0.1`。不要直接把无认证服务暴露到公网；远程部署前应增加身份认证、访问控制、请求体限制、速率限制和 HTTPS。视觉模型 API Key 只放在服务端环境变量，不能由浏览器或客户端传入。
+**安全边界：** 默认只绑定 `127.0.0.1`。`img2diagram serve` 在未设置 `IMG2DIAGRAM_SERVICE_TOKEN` 时拒绝绑定非 loopback 地址，避免把计费模型变成开放代理。不要直接把无认证服务暴露到公网；远程部署前应增加身份认证、访问控制、请求体限制、速率限制和 HTTPS。视觉模型 API Key 只放在服务端环境变量，不能由浏览器或客户端传入。
 
 ## 错误处理
 
-稳定异常基类为 `PipelineError`，包含 `InputError`、`ExtractionError` 和 `RenderingError`。文件路径、模型网络和结构校验错误都会向调用方抛出异常；调用方应记录任务 ID、输入来源和错误内容，不要静默吞错。
+稳定异常基类为 `PipelineError`，包含 `InputError`、`ExtractionError`（超时为其子类 `ExtractionTimeout`）和 `RenderingError`。文件路径、模型网络和结构校验错误都会向调用方抛出异常；调用方应记录任务 ID、输入来源和错误内容，不要静默吞错。
+
+`formats`、`kind` 等廉价参数在调用视觉模型之前校验：格式写错（例如 `canvs`）会立刻抛 `InputError`，不会先产生一次计费请求。
+
+HTTP 层的状态码约定：
+
+- `400`：请求参数或格式非法（`formats` 未知、文件为空）
+- `401`：Bearer Token 缺失或不匹配
+- `413`：单文件超过 20 MiB 或总量超过 60 MiB
+- `422`：Graph JSON 结构校验失败
+- `502`：上游视觉模型返回错误（响应体摘要会附在 `detail` 中）
+- `504`：上游视觉模型超时
+- `500`：未预期异常，只返回 `Internal server error`，详细信息仅记录在服务端日志
 
 `PipelineResult` 包含 `graph`、`artifacts`、`output_paths`、`graph_path`、`merged_image`、`merge_offset` 和 `warnings`；`to_dict(include_artifacts=False)` 可用于日志或 HTTP 响应。
 
