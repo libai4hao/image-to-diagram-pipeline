@@ -1,0 +1,187 @@
+{
+  "nodes": [
+    {
+      "id": "node-ac8b254bb630",
+      "type": "text",
+      "text": "# Linux应用开发学习路线",
+      "x": 1050,
+      "y": 860,
+      "width": 430,
+      "height": 150,
+      "color": "4"
+    },
+    {
+      "id": "node-23f36817fc76",
+      "type": "text",
+      "text": "# QT\n- IDE使用\n- QT部件及布局管理器\n- 信号与槽\n- 鼠标/键盘事件\n- 绘图事件\n- 文件处理\n- ......",
+      "x": 240,
+      "y": 80,
+      "width": 560,
+      "height": 360,
+      "color": "6"
+    },
+    {
+      "id": "node-b0f532a2e833",
+      "type": "text",
+      "text": "# 环境搭建\n- 虚拟机安装及配置\n- 终端工具\n  - MobaXterm\n  - xshell\n  - SecureCRT\n  - putty\n- WinSCP\n- notepad++\n- sourceinsight",
+      "x": 1650,
+      "y": 100,
+      "width": 620,
+      "height": 420,
+      "color": "5"
+    },
+    {
+      "id": "node-a0468cca0c7c",
+      "type": "text",
+      "text": "# 数据结构及算法\n- 数据结构\n  - 字符串\n  - 链表\n  - 树\n  - 图\n  - ......\n- 算法\n  - 查找\n  - 排序\n  - 动态规划\n  - ......",
+      "x": 80,
+      "y": 620,
+      "width": 600,
+      "height": 420,
+      "color": "3"
+    },
+    {
+      "id": "node-a26bbcdc5f3b",
+      "type": "text",
+      "text": "# 基础入门\n- 基本概念\n- 基本操作\n- 基本命令\n- 正则表达式\n- vim的使用",
+      "x": 1840,
+      "y": 650,
+      "width": 520,
+      "height": 310,
+      "color": "5"
+    },
+    {
+      "id": "node-7ee76f8f0304",
+      "type": "text",
+      "text": "# Linux网络编程\n- TCP/IP协议\n- TCP编程\n- UDP编程\n- Socket编程\n- http协议及应用\n- ......",
+      "x": 60,
+      "y": 1120,
+      "width": 610,
+      "height": 340,
+      "color": "4"
+    },
+    {
+      "id": "node-28d0f6688906",
+      "type": "text",
+      "text": "# 编程语言\n- C\n- C++\n- Shell\n- Pyhon\n    - 备注：按原图保留拼写；建议核对是否应为 Python。",
+      "x": 1860,
+      "y": 1090,
+      "width": 520,
+      "height": 280,
+      "color": "3"
+    },
+    {
+      "id": "node-07381f9b0d6f",
+      "type": "text",
+      "text": "# Linux系统编程\n- IO库\n- 进程\n- 线程\n- 信号\n- 进程间通讯\n- 各种锁\n- ......",
+      "x": 330,
+      "y": 1570,
+      "width": 620,
+      "height": 350,
+      "color": "4"
+    },
+    {
+      "id": "node-17b7f074f3ca",
+      "type": "text",
+      "text": "# 设计模式\n- 23种\n- 最基本的肯定要掌握，比如单例模式、工厂模式",
+      "x": 1680,
+      "y": 1500,
+      "width": 700,
+      "height": 220,
+      "color": "2"
+    },
+    {
+      "id": "node-52d0f63aea15",
+      "type": "text",
+      "text": "# Makefile\n- 原理\n- 学会自己编写makefile",
+      "x": 1040,
+      "y": 1770,
+      "width": 520,
+      "height": 220,
+      "color": "1"
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-1dcc42e44718",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "top",
+      "toNode": "node-23f36817fc76",
+      "toSide": "bottom",
+      "toEnd": "arrow",
+      "color": "6"
+    },
+    {
+      "id": "edge-57610f5b48b1",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "top",
+      "toNode": "node-b0f532a2e833",
+      "toSide": "bottom",
+      "toEnd": "arrow",
+      "color": "5"
+    },
+    {
+      "id": "edge-f2dd5c18a9e2",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "left",
+      "toNode": "node-a0468cca0c7c",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "color": "3"
+    },
+    {
+      "id": "edge-16fc68b45d85",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "right",
+      "toNode": "node-a26bbcdc5f3b",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "5"
+    },
+    {
+      "id": "edge-edbe50139cd6",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "left",
+      "toNode": "node-7ee76f8f0304",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "color": "4"
+    },
+    {
+      "id": "edge-d3c4d7f9dc04",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "right",
+      "toNode": "node-28d0f6688906",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "3"
+    },
+    {
+      "id": "edge-bfa6932b8be5",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "bottom",
+      "toNode": "node-07381f9b0d6f",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "color": "4"
+    },
+    {
+      "id": "edge-75fe92b823ab",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "bottom",
+      "toNode": "node-17b7f074f3ca",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "color": "2"
+    },
+    {
+      "id": "edge-3239484113e1",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "bottom",
+      "toNode": "node-52d0f63aea15",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "color": "1"
+    }
+  ]
+}

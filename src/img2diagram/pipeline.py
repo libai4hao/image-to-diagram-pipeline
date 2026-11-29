@@ -15,9 +15,11 @@ from pathlib import Path
 from typing import Any
 
 from .extract import ExtractTimeout, extract_graph
+from .layout import LayoutOptions, layout
+from .layout.measure import TextMeasurer
 from .merge import merge_pair
 from .registry import get_renderer, list_renderers
-from .schema import has_cycle, validate_graph
+from .schema import validate_graph
 
 SUPPORTED_KINDS = frozenset({"auto", "mindmap", "process", "graph", "matrix"})
 
@@ -104,7 +106,12 @@ _slug = slugify
 
 
 def collect_warnings(graph: Mapping[str, Any]) -> list[str]:
-    """Turn extraction uncertainties and layout compromises into user-visible warnings."""
+    """Turn extraction uncertainties and layout compromises into user-visible warnings.
+
+    Layout degradations (grid fallback, back edges, pinned coordinates, manual
+    overlaps) are reported by the layout engine itself; this function only adds
+    the non-layout warnings and merges them.
+    """
     warnings: list[str] = []
     for item in graph.get("uncertain") or []:
         warnings.append(f"未确认内容：{item}")
@@ -112,15 +119,10 @@ def collect_warnings(graph: Mapping[str, Any]) -> list[str]:
         undirected = [edge for edge in graph.get("edges", []) if not edge.get("directed", True)]
         if undirected:
             warnings.append(f"{len(undirected)} 条无向边按无箭头连接渲染")
-        nodes = graph.get("nodes", [])
-        positioned = [node.get("x") is not None or node.get("y") is not None for node in nodes]
-        if has_cycle(dict(graph)):
-            if not any(positioned):
-                warnings.append("检测到环状关系且缺少坐标，已改用网格布局，连线方向为估算结果")
-            elif not all(positioned):
-                warnings.append(
-                    "检测到环状关系且部分节点缺少坐标，缺失节点按估算位置摆放，可能与手动坐标重叠"
-                )
+    try:
+        warnings.extend(layout(dict(graph)).warnings)
+    except Exception:  # noqa: BLE001, S110 - 告警收集不应因布局异常而中断渲染结果
+        pass
     return warnings
 
 
@@ -157,16 +159,27 @@ def save_graph(graph: Mapping[str, Any], path: str | Path) -> Path:
 
 
 def render_graph(
-    graph: Mapping[str, Any], formats: str | Iterable[str] = ("canvas", "mermaid")
+    graph: Mapping[str, Any],
+    formats: str | Iterable[str] = ("canvas", "mermaid"),
+    *,
+    layout_options: LayoutOptions | None = None,
+    measurer: TextMeasurer | None = None,
 ) -> dict[str, str]:
-    """Render a graph into in-memory artifacts without touching the filesystem."""
+    """Render a graph into in-memory artifacts without touching the filesystem.
+
+    The layout is computed once per graph and shared by every renderer that
+    declares ``wants_layout``; legacy single-argument renderers are unaffected.
+    """
     selected = normalise_formats(formats)
     try:
         validated = validate_graph(dict(graph))
+        specs = [get_renderer(artifact_format) for artifact_format in selected]
+        plan = None
+        if any(spec.wants_layout for spec in specs):
+            plan = layout(validated, layout_options, measurer)
         result: dict[str, str] = {}
-        for artifact_format in selected:
-            renderer = get_renderer(artifact_format)
-            content = renderer.render(validated)
+        for artifact_format, spec in zip(selected, specs):
+            content = spec.render(validated, plan) if spec.wants_layout else spec.render(validated)
             if not isinstance(content, str):
                 raise RenderingError(f"Renderer '{artifact_format}' must return str")
             result[artifact_format] = content
@@ -233,8 +246,10 @@ class DiagramPipeline:
         formats: str | Iterable[str] = ("canvas", "mermaid"),
         output_dir: str | Path | None = None,
         basename: str | None = None,
+        layout_options: LayoutOptions | None = None,
+        measurer: TextMeasurer | None = None,
     ) -> PipelineResult:
-        artifacts = render_graph(graph, formats)
+        artifacts = render_graph(graph, formats, layout_options=layout_options, measurer=measurer)
         paths: dict[str, str] = {}
         if output_dir is not None:
             destination = Path(output_dir)
@@ -318,8 +333,11 @@ def render_file(
     *,
     formats: str | Iterable[str] = ("canvas", "mermaid"),
     output_dir: str | Path | None = None,
+    layout_options: LayoutOptions | None = None,
 ) -> PipelineResult:
     """Load a graph JSON file and render it through the public API."""
     selected = normalise_formats(formats)
     graph = load_graph(graph_path)
-    return DiagramPipeline().render(graph, formats=selected, output_dir=output_dir)
+    return DiagramPipeline().render(
+        graph, formats=selected, output_dir=output_dir, layout_options=layout_options
+    )

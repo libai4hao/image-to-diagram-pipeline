@@ -1,0 +1,41 @@
+{
+  "nodes": [
+    {
+      "id": "node-6b6cddc30ee8",
+      "type": "text",
+      "text": "<span style=\"color:#1683D8\"><strong>S 优势</strong></span>\n\n- 企业管理层次减少\n- 管理成本大幅减弱\n- 针对市场变化，反应能力更强\n- 分权管理提高决策民主和效率\n- 管理层控制幅度大幅增强\n- 企业内部更容易培养人才\n- 管理层更容易受到基层员工爱戴",
+      "x": 60,
+      "y": 70,
+      "width": 500,
+      "height": 420
+    },
+    {
+      "id": "node-079549509130",
+      "type": "text",
+      "text": "<span style=\"color:#E2B900\"><strong>W 劣势</strong></span>\n\n- 员工间赏罚难以分明，追责较难\n- 创业公司缺乏专业的公司结构架构师\n- 员工缺乏主人翁意识、能力不足\n- 人人都能参与决策，导致决策信息混乱\n- 扁平化之下，容易形成隐晦的层级化关系\n- 制度和人情难以明确",
+      "x": 620,
+      "y": 70,
+      "width": 500,
+      "height": 420
+    },
+    {
+      "id": "node-136120249582",
+      "type": "text",
+      "text": "<span style=\"color:#20C934\"><strong>O 机会</strong></span>\n\n- 管理理念比竞争对手更加先进\n- 奉行扁平化的公司更容易吸引到应聘者\n- 互联网为扁平化创造优渥的条件",
+      "x": 60,
+      "y": 550,
+      "width": 500,
+      "height": 420
+    },
+    {
+      "id": "node-040aa2ca8811",
+      "type": "text",
+      "text": "<span style=\"color:#E02020\"><strong>T 威胁</strong></span>\n\n- 市场有想法的人才紧缺（学习型员工）\n- 市场尚不真正认可这种管理模式\n- 真正硬仗打起来时，不确定自身战斗力",
+      "x": 620,
+      "y": 550,
+      "width": 500,
+      "height": 420
+    }
+  ],
+  "edges": []
+}

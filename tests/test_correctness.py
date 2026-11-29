@@ -12,6 +12,7 @@ from img2diagram import (
     GraphValidationError,
     InputError,
     PipelineConfig,
+    layout,
     load_graph,
 )
 from img2diagram.cli import build_parser
@@ -96,7 +97,7 @@ def test_cyclic_graph_uses_grid_without_overlapping_nodes():
     assert len(canvas["edges"]) == 2
 
 
-def test_cycle_edges_follow_final_geometry_not_topology_rank():
+def test_cycle_back_edge_is_drawn_as_loop_not_forward_geometry():
     graph = _graph(
         [
             {"id": "start", "label": "Start"},
@@ -112,14 +113,20 @@ def test_cycle_edges_follow_final_geometry_not_topology_rank():
         ],
     )
     validate_graph(graph)
-    canvas = render_canvas(graph)
+    plan = layout(graph)
+    # 0.4.0：少量回边的环图按分层布局绘制，回边被识别而不是整体退回网格
+    assert plan.cycle and plan.strategy == "layered"
+    assert 2 in plan.back_edges
+    canvas = render_canvas(graph, plan)
     by_id = {node["id"]: node for node in canvas["nodes"]}
-    edges = graph["edges"]
-    for edge, rendered in zip(edges, canvas["edges"]):
+    for index in (0, 1, 3):  # 前向边仍按最终几何选择附着侧
+        rendered = canvas["edges"][index]
         source = by_id[rendered["fromNode"]]
         target = by_id[rendered["toNode"]]
-        expected = _expected_side(source, target)
-        assert (rendered["fromSide"], rendered["toSide"]) == expected
+        assert (rendered["fromSide"], rendered["toSide"]) == _expected_side(source, target)
+    # a→b 与回边 b→a 不再完全重合
+    forward, backward = canvas["edges"][1], canvas["edges"][2]
+    assert (forward["fromSide"], forward["toSide"]) != (backward["fromSide"], backward["toSide"])
 
 
 def test_cyclic_graph_without_coordinates_emits_warning():

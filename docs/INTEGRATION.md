@@ -50,7 +50,7 @@
 
 ```powershell
 git submodule add https://github.com/YOUR_ORG/image-to-diagram-pipeline.git tools/image-to-diagram-pipeline
-git -C tools/image-to-diagram-pipeline checkout v0.3.3
+git -C tools/image-to-diagram-pipeline checkout v0.4.0
 python -m pip install -e .\tools\image-to-diagram-pipeline
 ```
 

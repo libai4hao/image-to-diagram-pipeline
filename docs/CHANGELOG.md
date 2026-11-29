@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0 - Layout Contract & Size-Driven Geometry
+
+布局主线重构（设计报告 M0–M3）。核心是把「三套坐标来源 + 渲染器反推连线」收敛为一份独立的布局数据契约，其余改进都建立在契约之上。本版本含有意的输出变化，已有 `.canvas` 重新渲染后会与旧文件不同。
+
+- **布局数据契约（#7）**：新增 `img2diagram.layout` 包，对外只暴露 `layout(graph, options=None, measurer=None) -> DiagramLayout`。`DiagramLayout` 携带 `boxes`（最终盒，含自动增高）、`edges`（`EdgePlan`，含附着侧）、`bounds`、`warnings` 与 `strategy`。调用链改为 `validate → layout → render(graph, layout)`；`render_canvas` 不再自己算坐标。旧 `LayoutPlan` / `plan_positions` 保留为带 `DeprecationWarning` 的薄封装。
+- **告警下沉**：`collect_warnings()` 不再重新推断环与坐标，直接合并 `layout.warnings` 与 uncertain / 无向边等非布局告警，函数签名不变。`schema.has_cycle` 委托 `layout.find_back_edges`，消除两份拓扑排序。
+- **文本度量（#3）**：新增 `TextMeasurer` 协议与默认 `HeuristicMeasurer`（东亚宽字符 1.0 em、ASCII 0.55 em，字号 16 / 行高 1.5 / 内边距 12 / 标题 1.3× / 安全系数 1.1，常量经样例校准）。可选 `FontMeasurer` 用 Pillow `ImageFont.getlength` 精确度量。布局与渲染共用同一 measurer，避免「算的和画的不一致」。
+- **尺寸驱动间距（#1）**：分层间距由节点实际尺寸推算（层主轴厚度 + gutter，层内按实际尺寸累加），不再用固定列距/行距常量。默认尺寸 300×120 下与旧输出逐字节一致。
+- **节点尺寸语义**：默认 `fit='grow'`，最终高度 = max(显式 height, 度量高度)，宽度保持显式或默认；`fit='strict'` 严格用显式尺寸，溢出只告警。
+- **矩阵自适应**：列宽取左右象限较大者、行高取上下较大者，条目多时按度量增高；默认尺寸下坐标不变。
+- **部分坐标（#2）**：`coordinates` 选项 `auto`（默认）/ `manual` / `pinned` / `strict`。部分有坐标时走 `pinned`：显式节点固定为障碍，其余沿交叉轴推到首个空位，保证不重叠且确定，产出 `PARTIAL_COORDS` 告警；`strict` 对部分坐标直接抛 `GraphValidationError`。
+- **环图分层（#5，有意变化）**：少量回边的环图改为分层布局 + 回边反向排名，回边用相对侧画成回路（LR/RL 走 bottom→bottom，TB/BT 走 right→right）；回边占比超过阈值（默认 30%）仍退回网格。旧版「任何环都退网格」的行为改变。
+- **边侧分配（#4，有意变化）**：同一侧超过 `max_side_edges`（默认 2）条边时挪到相邻侧；同一对节点的多条边按序号旋转侧组合避免重合；跨层长边插入虚拟通道占位。受 JSON Canvas 规范限制（边只有 fromSide/toSide，无沿边偏移），不做折线路由。
+- **兼容开关**：`LayoutOptions.compat()` 复现 v0.3.3 几何（start 对齐、关闭交叉最小化/边侧分摊/长边通道、环图全退网格），供特征化测试与需要旧输出的场景使用。
+- **特征化与不变量测试**：`tests/golden/` 冻结 v0.3.3 的 Canvas/Mermaid 字节，`test_golden.py` 校验 compat 逐字节一致；`test_layout_invariants.py` 覆盖增高、尺寸驱动间距、矩阵自适应、pinned/strict/manual、环图阈值，以及固定种子随机图（1/10/60 节点）的无重叠、bounds 包含、确定性。测试总数 93 → 149。
+- **样例再生**：`samples/*/outputs` 按新默认重新生成（spring-mvc 的边侧因平行边旋转而变化；linux-roadmap 导图与 swot 矩阵默认观感不变）。重新渲染会覆盖在 Obsidian 里手工调整过的 `.canvas`。
+
+推迟到后续版本（本轮仅记录决策，不实现）：M4 思维导图 balanced/density 与格式能力降级（#6/#8/#9，含 flowchart/matrix 的 Mermaid 丢 description）；M5 reconcile/配置统一/注册表实例化/并发护栏/缓存（#10–#14）；M6 多图拼接（#15）。已拍板：配置文件用 TOML（需 `tomli` 条件依赖，requires-python 3.10）；CLI 缓存默认开启、HTTP 默认关闭。
+
 ## 0.3.3 - Review Fixes
 
 对 0.3.2 复审报告的逐条修复：把「校验器允许、渲染器处理不了」的缺口补齐，并加固提取、合并、批处理与 HTTP 边界。

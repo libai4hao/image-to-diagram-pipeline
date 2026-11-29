@@ -31,9 +31,11 @@ def _slug(value: str) -> str:
 
 
 def test_documents_do_not_reference_stale_versions():
+    # 安装/接入文档只应引用当前版本；正则按三段式语义版本动态匹配，
+    # 不写死某个 minor，避免每次升版都要改测试。CHANGELOG 记录历史，不在扫描范围。
     stale = []
     for rel in ("README.md", "GIT-QUICKSTART.md", "docs/API.md", "docs/INTEGRATION.md"):
-        for version in re.findall(r"v?0\.3\.\d", _text(rel)):
+        for version in re.findall(r"(?<![\d.])v?\d+\.\d+\.\d+(?![\d.])", _text(rel)):
             if version.lstrip("v") != img2diagram.__version__:
                 stale.append((rel, version))
     assert stale == []

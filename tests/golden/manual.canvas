@@ -1,0 +1,32 @@
+{
+  "nodes": [
+    {
+      "id": "node-16e68543d927",
+      "type": "text",
+      "text": "# A",
+      "x": 100,
+      "y": 100,
+      "width": 300,
+      "height": 120
+    },
+    {
+      "id": "node-6fe6551af932",
+      "type": "text",
+      "text": "# B",
+      "x": 700,
+      "y": 300,
+      "width": 300,
+      "height": 120
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-6f1ed671d30b",
+      "fromNode": "node-16e68543d927",
+      "fromSide": "right",
+      "toNode": "node-6fe6551af932",
+      "toSide": "left",
+      "toEnd": "arrow"
+    }
+  ]
+}

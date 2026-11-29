@@ -87,9 +87,9 @@
     {
       "id": "edge-63295303e50b",
       "fromNode": "node-c22d5cf74c3f",
-      "fromSide": "left",
+      "fromSide": "top",
       "toNode": "node-24e5eca0dd37",
-      "toSide": "right",
+      "toSide": "bottom",
       "toEnd": "arrow",
       "label": "3. 返回一个执行链"
     },
@@ -114,18 +114,18 @@
     {
       "id": "edge-0de3a264eadd",
       "fromNode": "node-cf57bc1c2bfb",
-      "fromSide": "left",
+      "fromSide": "top",
       "toNode": "node-3fe1f5426991",
-      "toSide": "right",
+      "toSide": "bottom",
       "toEnd": "arrow",
       "label": "6. 返回ModelAndView"
     },
     {
       "id": "edge-aa89a1a5c306",
       "fromNode": "node-3fe1f5426991",
-      "fromSide": "top",
+      "fromSide": "right",
       "toNode": "node-24e5eca0dd37",
-      "toSide": "bottom",
+      "toSide": "left",
       "toEnd": "arrow",
       "label": "7. 返回ModelAndView"
     },
@@ -141,16 +141,16 @@
     {
       "id": "edge-f267e57f6e4c",
       "fromNode": "node-eb49b4dab752",
-      "fromSide": "bottom",
+      "fromSide": "left",
       "toNode": "node-24e5eca0dd37",
-      "toSide": "top",
+      "toSide": "right",
       "toEnd": "arrow",
       "label": "9. 返回View"
     },
     {
       "id": "edge-be0b3862f027",
       "fromNode": "node-24e5eca0dd37",
-      "fromSide": "left",
+      "fromSide": "top",
       "toNode": "node-5be7a2d85225",
       "toSide": "right",
       "toEnd": "arrow",

@@ -1,0 +1,169 @@
+{
+  "nodes": [
+    {
+      "id": "node-3813eb295cc8",
+      "type": "text",
+      "text": "# 浏览器",
+      "x": 80,
+      "y": 560,
+      "width": 230,
+      "height": 120
+    },
+    {
+      "id": "node-24e5eca0dd37",
+      "type": "text",
+      "text": "# DispatcherServlet\n前端控制器",
+      "x": 620,
+      "y": 560,
+      "width": 340,
+      "height": 150,
+      "color": "5"
+    },
+    {
+      "id": "node-c22d5cf74c3f",
+      "type": "text",
+      "text": "# HandlerMapping\n处理器映射器",
+      "x": 1300,
+      "y": 520,
+      "width": 330,
+      "height": 150
+    },
+    {
+      "id": "node-eb49b4dab752",
+      "type": "text",
+      "text": "# ViewResolver\n视图解析器",
+      "x": 650,
+      "y": 100,
+      "width": 300,
+      "height": 140
+    },
+    {
+      "id": "node-3fe1f5426991",
+      "type": "text",
+      "text": "# HandlerAdapter\n处理器适配器",
+      "x": 650,
+      "y": 1080,
+      "width": 330,
+      "height": 150
+    },
+    {
+      "id": "node-cf57bc1c2bfb",
+      "type": "text",
+      "text": "# Handler处理器\n也称 Controller",
+      "x": 1320,
+      "y": 1090,
+      "width": 330,
+      "height": 150
+    },
+    {
+      "id": "node-5be7a2d85225",
+      "type": "text",
+      "text": "# View\nJSP、FreeMarker等",
+      "x": 80,
+      "y": 1090,
+      "width": 300,
+      "height": 150
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-17071715e9b6",
+      "fromNode": "node-3813eb295cc8",
+      "fromSide": "right",
+      "toNode": "node-24e5eca0dd37",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "1. HTTP请求"
+    },
+    {
+      "id": "edge-064e869c4de0",
+      "fromNode": "node-24e5eca0dd37",
+      "fromSide": "right",
+      "toNode": "node-c22d5cf74c3f",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "2. 请求查找Handler"
+    },
+    {
+      "id": "edge-63295303e50b",
+      "fromNode": "node-c22d5cf74c3f",
+      "fromSide": "left",
+      "toNode": "node-24e5eca0dd37",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "label": "3. 返回一个执行链"
+    },
+    {
+      "id": "edge-7f6a5f53a245",
+      "fromNode": "node-24e5eca0dd37",
+      "fromSide": "bottom",
+      "toNode": "node-3fe1f5426991",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "4. 请求适配器"
+    },
+    {
+      "id": "edge-0d3740dae1fa",
+      "fromNode": "node-3fe1f5426991",
+      "fromSide": "right",
+      "toNode": "node-cf57bc1c2bfb",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "5. 执行Handler"
+    },
+    {
+      "id": "edge-0de3a264eadd",
+      "fromNode": "node-cf57bc1c2bfb",
+      "fromSide": "left",
+      "toNode": "node-3fe1f5426991",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "label": "6. 返回ModelAndView"
+    },
+    {
+      "id": "edge-aa89a1a5c306",
+      "fromNode": "node-3fe1f5426991",
+      "fromSide": "top",
+      "toNode": "node-24e5eca0dd37",
+      "toSide": "bottom",
+      "toEnd": "arrow",
+      "label": "7. 返回ModelAndView"
+    },
+    {
+      "id": "edge-6bcbc8f382da",
+      "fromNode": "node-24e5eca0dd37",
+      "fromSide": "top",
+      "toNode": "node-eb49b4dab752",
+      "toSide": "bottom",
+      "toEnd": "arrow",
+      "label": "8. 请求视图解析器"
+    },
+    {
+      "id": "edge-f267e57f6e4c",
+      "fromNode": "node-eb49b4dab752",
+      "fromSide": "bottom",
+      "toNode": "node-24e5eca0dd37",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "9. 返回View"
+    },
+    {
+      "id": "edge-be0b3862f027",
+      "fromNode": "node-24e5eca0dd37",
+      "fromSide": "left",
+      "toNode": "node-5be7a2d85225",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "label": "10. 视图渲染"
+    },
+    {
+      "id": "edge-23f019627e88",
+      "fromNode": "node-5be7a2d85225",
+      "fromSide": "top",
+      "toNode": "node-3813eb295cc8",
+      "toSide": "bottom",
+      "toEnd": "arrow",
+      "label": "11. HTTP响应"
+    }
+  ]
+}

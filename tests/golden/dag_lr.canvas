@@ -1,0 +1,74 @@
+{
+  "nodes": [
+    {
+      "id": "node-16e68543d927",
+      "type": "text",
+      "text": "# A",
+      "x": 80,
+      "y": 80,
+      "width": 300,
+      "height": 120
+    },
+    {
+      "id": "node-6fe6551af932",
+      "type": "text",
+      "text": "# B",
+      "x": 540,
+      "y": 80,
+      "width": 300,
+      "height": 120
+    },
+    {
+      "id": "node-ce0bdece0298",
+      "type": "text",
+      "text": "# C",
+      "x": 540,
+      "y": 300,
+      "width": 300,
+      "height": 120
+    },
+    {
+      "id": "node-b4cc14104dc4",
+      "type": "text",
+      "text": "# D",
+      "x": 1000,
+      "y": 80,
+      "width": 300,
+      "height": 120
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-6f1ed671d30b",
+      "fromNode": "node-16e68543d927",
+      "fromSide": "right",
+      "toNode": "node-6fe6551af932",
+      "toSide": "left",
+      "toEnd": "arrow"
+    },
+    {
+      "id": "edge-a0467486038a",
+      "fromNode": "node-16e68543d927",
+      "fromSide": "right",
+      "toNode": "node-ce0bdece0298",
+      "toSide": "left",
+      "toEnd": "arrow"
+    },
+    {
+      "id": "edge-a1a3a3c4c2c3",
+      "fromNode": "node-6fe6551af932",
+      "fromSide": "right",
+      "toNode": "node-b4cc14104dc4",
+      "toSide": "left",
+      "toEnd": "arrow"
+    },
+    {
+      "id": "edge-4348b43083ee",
+      "fromNode": "node-ce0bdece0298",
+      "fromSide": "right",
+      "toNode": "node-b4cc14104dc4",
+      "toSide": "left",
+      "toEnd": "arrow"
+    }
+  ]
+}

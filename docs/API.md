@@ -24,7 +24,7 @@ python -m pip install "image-to-diagram-pipeline[extract]"
 从 Git 仓库安装（将组织和仓库地址替换为实际地址）：
 
 ```powershell
-python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.3.3"
+python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.4.0"
 ```
 
 也可以使用 Git submodule，将本仓库固定到某个 tag 或 commit，再执行 `pip install -e ./vendor/image-to-diagram-pipeline`。
@@ -59,6 +59,33 @@ artifacts = render_graph(graph, ("canvas", "mermaid"))
 ```
 
 `render_graph` 只生成内存字符串，不读写文件；适合 Web 后端、编辑器插件和自定义存储。
+
+## 布局契约与选项（0.4.0）
+
+所有渲染器消费同一份布局结果。布局入口只有一个：
+
+```python
+from img2diagram import layout, LayoutOptions, render_graph
+
+plan = layout(graph, LayoutOptions(fit="grow", coordinates="auto"))
+print(plan.strategy)      # layered / grid / manual / pinned / compass / quadrants
+print(plan.boxes["a"])    # Box(x, y, w, h)，最终盒，含自动增高
+print(plan.warnings)      # 布局层自己产出的降级说明
+artifacts = render_graph(graph, ("canvas",), layout_options=LayoutOptions.compat())
+```
+
+`DiagramLayout` 字段：`kind`、`strategy`、`boxes`（node/quadrant id → `Box`）、`edges`（`EdgePlan`，含 `from_side`/`to_side`）、`bounds`、`warnings`。`render_graph` 对每份 graph 只算一次布局，共享给所有需要布局的渲染器。
+
+关键 `LayoutOptions`：
+
+- `fit`：`grow`（默认，高度 = max(显式 height, 文本度量高度)）或 `strict`（严格用显式尺寸，溢出只告警）。
+- `coordinates`：`auto`（默认，无坐标自动 / 全坐标 manual / 部分 pinned）、`manual`、`pinned`（显式节点固定为障碍，其余沿交叉轴避让）、`strict`（部分坐标抛 `GraphValidationError`）。
+- `align` / `crossing_min`：层内对齐与交叉最小化，默认居中 + 开启。
+- `cycle_backedge_ratio`：回边占比超过该阈值（默认 0.3）退回网格，否则分层 + 回边回路。
+- `max_side_edges` / `vary_parallel_edges` / `long_edge_channels`：边侧分摊、平行边旋转、长边通道占位。
+- `text_scale`：文本度量安全系数的微调倍率。
+
+`LayoutOptions.compat()` 复现 0.4.0 之前的旧版几何（start 对齐、关闭交叉最小化与边侧分摊、环图全退网格），用于需要与旧输出逐字节一致的场景。文本度量默认用启发式 `HeuristicMeasurer`；可选 `FontMeasurer(font_path)` 用 Pillow 精确度量，布局与渲染共用同一实例。旧 `LayoutPlan` / `plan_positions` 仍可用，但会发出 `DeprecationWarning`。
 
 ## 命令行：作为现有任务的子进程
 

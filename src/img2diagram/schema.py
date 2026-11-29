@@ -292,22 +292,12 @@ def _order_key(node: dict[str, Any]) -> int:
 
 
 def has_cycle(graph: dict[str, Any]) -> bool:
-    """Return True when process/graph edges form at least one cycle."""
+    """Return True when process/graph edges form at least one cycle.
+
+    Delegates to the layout engine's DFS so there is a single cycle detector.
+    """
     if graph.get("kind") not in {"process", "graph"}:
         return False
-    node_ids = {node["id"] for node in graph.get("nodes", [])}
-    outgoing: dict[str, list[str]] = {node_id: [] for node_id in node_ids}
-    incoming: dict[str, int] = {node_id: 0 for node_id in node_ids}
-    for edge in graph.get("edges", []):
-        outgoing[edge["from"]].append(edge["to"])
-        incoming[edge["to"]] += 1
-    queue = [node_id for node_id, degree in incoming.items() if degree == 0]
-    resolved = 0
-    while queue:
-        node_id = queue.pop()
-        resolved += 1
-        for target in outgoing[node_id]:
-            incoming[target] -= 1
-            if incoming[target] == 0:
-                queue.append(target)
-    return resolved != len(node_ids)
+    from .layout import find_back_edges
+
+    return bool(find_back_edges(graph.get("nodes", []), graph.get("edges", [])))

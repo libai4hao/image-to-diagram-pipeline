@@ -1,0 +1,187 @@
+{
+  "nodes": [
+    {
+      "id": "node-069942b89258",
+      "type": "text",
+      "text": "# Root",
+      "x": 1050,
+      "y": 860,
+      "width": 430,
+      "height": 150,
+      "color": "4"
+    },
+    {
+      "id": "node-3baaae78a208",
+      "type": "text",
+      "text": "# B0",
+      "x": 240,
+      "y": 80,
+      "width": 560,
+      "height": 360,
+      "color": "6"
+    },
+    {
+      "id": "node-83448fd79edb",
+      "type": "text",
+      "text": "# B1",
+      "x": 1650,
+      "y": 100,
+      "width": 620,
+      "height": 420,
+      "color": "5"
+    },
+    {
+      "id": "node-40d53ba6823f",
+      "type": "text",
+      "text": "# B2",
+      "x": 80,
+      "y": 620,
+      "width": 600,
+      "height": 420,
+      "color": "3"
+    },
+    {
+      "id": "node-426621c0dea2",
+      "type": "text",
+      "text": "# B3",
+      "x": 1840,
+      "y": 650,
+      "width": 520,
+      "height": 310,
+      "color": "5"
+    },
+    {
+      "id": "node-1b4d9fe24dea",
+      "type": "text",
+      "text": "# B4",
+      "x": 60,
+      "y": 1120,
+      "width": 610,
+      "height": 340,
+      "color": "4"
+    },
+    {
+      "id": "node-030457e214cf",
+      "type": "text",
+      "text": "# B5",
+      "x": 1860,
+      "y": 1090,
+      "width": 520,
+      "height": 280,
+      "color": "3"
+    },
+    {
+      "id": "node-e8230467db8d",
+      "type": "text",
+      "text": "# B6",
+      "x": 330,
+      "y": 1570,
+      "width": 620,
+      "height": 350,
+      "color": "4"
+    },
+    {
+      "id": "node-7af4ecf627bb",
+      "type": "text",
+      "text": "# B7",
+      "x": 1680,
+      "y": 1500,
+      "width": 700,
+      "height": 220,
+      "color": "2"
+    },
+    {
+      "id": "node-f46d8d167d00",
+      "type": "text",
+      "text": "# B8",
+      "x": 1040,
+      "y": 1770,
+      "width": 520,
+      "height": 220,
+      "color": "1"
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-66e76114d373",
+      "fromNode": "node-069942b89258",
+      "fromSide": "top",
+      "toNode": "node-3baaae78a208",
+      "toSide": "bottom",
+      "toEnd": "arrow",
+      "color": "6"
+    },
+    {
+      "id": "edge-3f8a15e70bb5",
+      "fromNode": "node-069942b89258",
+      "fromSide": "top",
+      "toNode": "node-83448fd79edb",
+      "toSide": "bottom",
+      "toEnd": "arrow",
+      "color": "5"
+    },
+    {
+      "id": "edge-d1c3fcfa5362",
+      "fromNode": "node-069942b89258",
+      "fromSide": "left",
+      "toNode": "node-40d53ba6823f",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "color": "3"
+    },
+    {
+      "id": "edge-9df74a56ea5b",
+      "fromNode": "node-069942b89258",
+      "fromSide": "right",
+      "toNode": "node-426621c0dea2",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "5"
+    },
+    {
+      "id": "edge-7e4fc7b4c5c3",
+      "fromNode": "node-069942b89258",
+      "fromSide": "left",
+      "toNode": "node-1b4d9fe24dea",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "color": "4"
+    },
+    {
+      "id": "edge-57860cd488e4",
+      "fromNode": "node-069942b89258",
+      "fromSide": "right",
+      "toNode": "node-030457e214cf",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "3"
+    },
+    {
+      "id": "edge-a3dc0e43e007",
+      "fromNode": "node-069942b89258",
+      "fromSide": "bottom",
+      "toNode": "node-e8230467db8d",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "color": "4"
+    },
+    {
+      "id": "edge-5f406d4da2c1",
+      "fromNode": "node-069942b89258",
+      "fromSide": "bottom",
+      "toNode": "node-7af4ecf627bb",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "color": "2"
+    },
+    {
+      "id": "edge-1e8c19299924",
+      "fromNode": "node-069942b89258",
+      "fromSide": "bottom",
+      "toNode": "node-f46d8d167d00",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "color": "1"
+    }
+  ]
+}

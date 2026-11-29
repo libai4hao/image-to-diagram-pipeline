@@ -25,12 +25,17 @@ class RendererRegistrationError(ValueError):
 class RendererSpec:
     name: str
     extension: str
-    render: Renderer
+    render: Callable
     builtin: bool = False
+    wants_layout: bool = False  # True -> render(graph, layout)
+
+
+def _canvas_render(graph: dict[str, Any], plan: Any) -> str:
+    return dumps_canvas(graph, plan)
 
 
 _RENDERERS: dict[str, RendererSpec] = {
-    "canvas": RendererSpec("canvas", ".canvas", dumps_canvas, builtin=True),
+    "canvas": RendererSpec("canvas", ".canvas", _canvas_render, builtin=True, wants_layout=True),
     "mermaid": RendererSpec("mermaid", ".md", render_mermaid, builtin=True),
 }
 
