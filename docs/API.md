@@ -98,10 +98,12 @@ artifacts = render_graph(graph, ("canvas",), layout_options=LayoutOptions.compat
 from img2diagram import get_renderer
 from img2diagram.render_mermaid import capabilities, degradations
 
-get_renderer("canvas").capabilities     # {'label','description','shape','edge_label','coordinates','undirected'}
+get_renderer("canvas").capabilities     # {'label','description','edge_label','coordinates','undirected'}
 capabilities("mindmap")                 # {'label','hierarchy'} —— 不含 description
 degradations("mindmap")                 # {'description': '无损：输出为『备注：』子叶子'}
 ```
+
+Canvas 节点是纯文本卡片，JSON Canvas 没有形状概念，因此 `shape` 不在 Canvas 能力集合内（仅 Mermaid 声明 `shape`）；写入 `shape` 的 graph 渲染成 Canvas 时会退化为普通卡片，需要形状时请用 Mermaid。
 
 内置能力表：
 

@@ -340,6 +340,9 @@ def test_registry_exposes_capabilities():
     canvas = DEFAULT_REGISTRY.get("canvas")
     mermaid = DEFAULT_REGISTRY.get("mermaid")
     assert "coordinates" in canvas.capabilities
+    # JSON Canvas 没有形状概念：canvas 不能声称无损保留 shape
+    assert "shape" not in canvas.capabilities
+    assert "shape" in mermaid.capabilities
     assert "description" not in mermaid.capabilities
 
 

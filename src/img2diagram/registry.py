@@ -146,9 +146,12 @@ class RendererRegistry:
 
 
 DEFAULT_REGISTRY = RendererRegistry()
+# Canvas nodes are plain text cards: JSON Canvas has no shape concept, so
+# ``shape`` is deliberately absent here (it is Mermaid-only) rather than
+# silently reported as lossless.
 DEFAULT_REGISTRY.register(
     "canvas", _canvas_render, extension=".canvas", builtin=True, wants_layout=True,
-    capabilities=frozenset({"label", "description", "shape", "edge_label", "coordinates", "undirected"}),
+    capabilities=frozenset({"label", "description", "edge_label", "coordinates", "undirected"}),
 )
 DEFAULT_REGISTRY.register(
     "mermaid", render_mermaid, extension=".md", builtin=True, accepts_warnings=True,
