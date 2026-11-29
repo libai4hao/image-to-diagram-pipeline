@@ -292,6 +292,9 @@ class DiagramPipeline:
         self.config = config or PipelineConfig()
         self.registry = registry or DEFAULT_REGISTRY
         self.cache = cache
+        from .cache import SingleFlight
+
+        self._singleflight = SingleFlight()
 
     def extract(
         self,
@@ -417,7 +420,7 @@ class DiagramPipeline:
         extract_warnings: list[str] = []
         graph = None
         key = None
-        if self.cache is not None and not force_refresh:
+        if self.cache is not None:
             from .cache import cache_key
             from .extract import SYSTEM_PROMPT
 
@@ -426,13 +429,26 @@ class DiagramPipeline:
                 kind=kind, title=title, model=self.config.model,
                 prompt_hash=hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest(),
             )
-            graph = self.cache.get(key)
+            if not force_refresh:
+                graph = self.cache.get(key)
+                if graph is None:
+                    # A burst of identical requests must pay for one extraction only.
+                    with self._singleflight.key(key):
+                        graph = self.cache.get(key)
+                        if graph is None:
+                            graph, hints = self._extract_one(
+                                paths, title=title, kind=kind,
+                                direction=direction, matrix_type=matrix_type,
+                            )
+                            self.cache.put(key, graph)
+                            extract_warnings.extend(hints)
         if graph is None:
-            graph = self.extract(
-                paths, title=title, kind=kind, direction=direction,
-                matrix_type=matrix_type, warnings=extract_warnings,
+            graph, hints = self._extract_one(
+                paths, title=title, kind=kind, direction=direction, matrix_type=matrix_type
             )
+            extract_warnings.extend(hints)
             if self.cache is not None and key is not None:
+                # force_refresh still refreshes the stored entry.
                 self.cache.put(key, graph)
         result = self.render(graph, formats=selected_formats, output_dir=output_root, basename=basename)
         result.warnings = extract_warnings + result.warnings
@@ -442,6 +458,22 @@ class DiagramPipeline:
             graph_path = save_graph(graph, output_root / "graph.json")
             result.graph_path = str(graph_path.resolve())
         return result
+
+    def _extract_one(
+        self,
+        paths: Sequence[Path],
+        *,
+        title: str | None,
+        kind: str,
+        direction: str | None,
+        matrix_type: str | None,
+    ) -> tuple[dict[str, Any], list[str]]:
+        warnings: list[str] = []
+        graph = self.extract(
+            paths, title=title, kind=kind, direction=direction,
+            matrix_type=matrix_type, warnings=warnings,
+        )
+        return graph, warnings
 
 
 def convert_images(

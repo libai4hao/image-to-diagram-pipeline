@@ -31,13 +31,18 @@ def _slug(value: str) -> str:
 
 
 def test_documents_do_not_reference_stale_versions():
-    # 安装/接入文档只应引用当前版本；正则按三段式语义版本动态匹配，
-    # 不写死某个 minor，避免每次升版都要改测试。CHANGELOG 记录历史，不在扫描范围。
+    # 只核对「安装 / 固定版本」语句：这些命令会把读者钉在某个版本上，
+    # 写旧版本就会装错。正文里「（0.4.0 引入）」这类历史标注不算漂移。
+    # 版本号用三段式动态匹配，避免每次升版都要改测试。
+    pinned = ("pip install", "git checkout", "git tag", "git clone", "@v")
     stale = []
     for rel in ("README.md", "GIT-QUICKSTART.md", "docs/API.md", "docs/INTEGRATION.md"):
-        for version in re.findall(r"(?<![\d.])v?\d+\.\d+\.\d+(?![\d.])", _text(rel)):
-            if version.lstrip("v") != img2diagram.__version__:
-                stale.append((rel, version))
+        for line in _text(rel).splitlines():
+            if not any(token in line for token in pinned):
+                continue
+            for version in re.findall(r"(?<![\d.])v?\d+\.\d+\.\d+(?![\d.])", line):
+                if version.lstrip("v") != img2diagram.__version__:
+                    stale.append((rel, version))
     assert stale == []
 
 
@@ -186,7 +191,9 @@ def test_batch_failure_exit_code_is_documented_two(tmp_path):
 
 def test_committed_sample_artifacts_match_current_renderers():
     mismatch = []
-    for sample in ("linux-roadmap", "spring-mvc", "swot-flat-management"):
+    samples = sorted(p.parent.name for p in (ROOT / "samples").glob("*/graph.json"))
+    assert samples, "samples/ 下没有任何 graph.json"
+    for sample in samples:
         graph = json.loads((ROOT / "samples" / sample / "graph.json").read_text(encoding="utf-8"))
         expected = {
             f"{_slug(graph['title'])}.canvas": dumps_canvas(graph),

@@ -12,6 +12,8 @@ import hashlib
 import json
 import os
 import tempfile
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -80,3 +82,27 @@ class DirCache:
 
 def default_cache_root() -> Path:
     return Path(os.getenv("IMG2DIAGRAM_CACHE_DIR", Path.home() / ".cache" / "img2diagram"))
+
+
+class SingleFlight:
+    """Collapse concurrent work on the same cache key into one upstream call.
+
+    The first entrant performs the work; later entrants block on the same lock
+    and then re-read the cache, so a burst of identical requests pays for one
+    extraction. Keys are content hashes, so the lock table is pruned when it
+    grows past ``max_entries`` instead of accumulating forever.
+    """
+
+    def __init__(self, max_entries: int = 512) -> None:
+        self._locks: dict[str, threading.Lock] = {}
+        self._guard = threading.Lock()
+        self.max_entries = max_entries
+
+    @contextmanager
+    def key(self, key: str):
+        with self._guard:
+            if len(self._locks) >= self.max_entries:
+                self._locks.clear()
+            lock = self._locks.setdefault(key, threading.Lock())
+        with lock:
+            yield

@@ -1,0 +1,301 @@
+{
+  "nodes": [
+    {
+      "id": "node-ac8b254bb630",
+      "type": "text",
+      "text": "# Java 后端学习路线",
+      "x": 1050,
+      "y": 860,
+      "width": 430,
+      "height": 150,
+      "color": "4"
+    },
+    {
+      "id": "node-759705ac0575",
+      "type": "text",
+      "text": "# 环境准备\n- JDK 与构建工具\n- IDE 与调试配置",
+      "x": 370,
+      "y": 217,
+      "width": 560,
+      "height": 127,
+      "color": "6"
+    },
+    {
+      "id": "node-ffcf210be43a",
+      "type": "text",
+      "text": "# 语法基础\n- 变量与类型\n- 控制流与异常",
+      "x": 1600,
+      "y": 217,
+      "width": 560,
+      "height": 127,
+      "color": "5"
+    },
+    {
+      "id": "node-939972ab87b9",
+      "type": "text",
+      "text": "# 面向对象\n- 封装与继承\n- 接口与抽象类",
+      "x": 370,
+      "y": 404,
+      "width": 560,
+      "height": 127,
+      "color": "3"
+    },
+    {
+      "id": "node-b9af6d0f129f",
+      "type": "text",
+      "text": "# 集合框架\n- List 与 Set\n- Map 与迭代器",
+      "x": 1600,
+      "y": 404,
+      "width": 560,
+      "height": 127,
+      "color": "5"
+    },
+    {
+      "id": "node-917724c6660d",
+      "type": "text",
+      "text": "# 泛型\n- 类型擦除\n- 通配符边界",
+      "x": 370,
+      "y": 591,
+      "width": 560,
+      "height": 127,
+      "color": "4"
+    },
+    {
+      "id": "node-110c289c2e0a",
+      "type": "text",
+      "text": "# 函数式\n- Lambda 与函数接口\n- Stream 流水线",
+      "x": 1600,
+      "y": 591,
+      "width": 560,
+      "height": 127,
+      "color": "3"
+    },
+    {
+      "id": "node-c988c13732bd",
+      "type": "text",
+      "text": "# 并发基础\n- 线程与锁\n- 并发容器",
+      "x": 370,
+      "y": 778,
+      "width": 560,
+      "height": 127,
+      "color": "4"
+    },
+    {
+      "id": "node-43caad78a94c",
+      "type": "text",
+      "text": "# JVM 内存\n- 堆与栈\n- 垃圾回收算法",
+      "x": 1600,
+      "y": 778,
+      "width": 560,
+      "height": 127,
+      "color": "2"
+    },
+    {
+      "id": "node-72be66d5e97e",
+      "type": "text",
+      "text": "# 类加载\n- 双亲委派\n- 字节码与增强",
+      "x": 370,
+      "y": 965,
+      "width": 560,
+      "height": 127,
+      "color": "1"
+    },
+    {
+      "id": "node-5f3c33907d65",
+      "type": "text",
+      "text": "# I/O 与 NIO\n- 字节流与字符流\n- Selector 与 Channel",
+      "x": 1600,
+      "y": 965,
+      "width": 560,
+      "height": 127,
+      "color": "5"
+    },
+    {
+      "id": "node-d2ad632b97f7",
+      "type": "text",
+      "text": "# 网络编程\n- HTTP 客户端\n- 序列化与协议",
+      "x": 370,
+      "y": 1152,
+      "width": 560,
+      "height": 127,
+      "color": "5"
+    },
+    {
+      "id": "node-b58de6e3d572",
+      "type": "text",
+      "text": "# 构建与依赖\n- Maven 生命周期\n- 依赖冲突排查",
+      "x": 1600,
+      "y": 1152,
+      "width": 560,
+      "height": 127,
+      "color": "5"
+    },
+    {
+      "id": "node-d30775bb4472",
+      "type": "text",
+      "text": "# 测试\n- 单元测试\n- 集成测试与容器",
+      "x": 370,
+      "y": 1339,
+      "width": 560,
+      "height": 127,
+      "color": "5"
+    },
+    {
+      "id": "node-f9033fba7419",
+      "type": "text",
+      "text": "# 文档与规范\n- 注释与 Javadoc\n- 编码规范",
+      "x": 1600,
+      "y": 1339,
+      "width": 560,
+      "height": 127,
+      "color": "5"
+    },
+    {
+      "id": "node-ac8617757914",
+      "type": "text",
+      "text": "# 发布与运维\n- 打包与部署\n- 日志与监控",
+      "x": 370,
+      "y": 1526,
+      "width": 560,
+      "height": 127,
+      "color": "5"
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-ea1cce8547a7",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "left",
+      "toNode": "node-759705ac0575",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "color": "6"
+    },
+    {
+      "id": "edge-238a6b513c98",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "left",
+      "toNode": "node-ffcf210be43a",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "color": "5"
+    },
+    {
+      "id": "edge-26727607b36c",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "left",
+      "toNode": "node-939972ab87b9",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "color": "3"
+    },
+    {
+      "id": "edge-c33abe38a14e",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "left",
+      "toNode": "node-b9af6d0f129f",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "color": "5"
+    },
+    {
+      "id": "edge-ad01f776ee76",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "left",
+      "toNode": "node-917724c6660d",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "color": "4"
+    },
+    {
+      "id": "edge-09e03bf2b42a",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "left",
+      "toNode": "node-110c289c2e0a",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "color": "3"
+    },
+    {
+      "id": "edge-7eb443a38f16",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "left",
+      "toNode": "node-c988c13732bd",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "color": "4"
+    },
+    {
+      "id": "edge-8c2866cd2d98",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "left",
+      "toNode": "node-43caad78a94c",
+      "toSide": "right",
+      "toEnd": "arrow",
+      "color": "2"
+    },
+    {
+      "id": "edge-74a187a62a6a",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "right",
+      "toNode": "node-72be66d5e97e",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "1"
+    },
+    {
+      "id": "edge-c3bf3db65666",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "right",
+      "toNode": "node-5f3c33907d65",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "5"
+    },
+    {
+      "id": "edge-a84515c74092",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "right",
+      "toNode": "node-d2ad632b97f7",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "5"
+    },
+    {
+      "id": "edge-b326dde250c6",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "right",
+      "toNode": "node-b58de6e3d572",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "5"
+    },
+    {
+      "id": "edge-966671879479",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "right",
+      "toNode": "node-d30775bb4472",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "5"
+    },
+    {
+      "id": "edge-7a2e4d8b8f30",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "right",
+      "toNode": "node-f9033fba7419",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "5"
+    },
+    {
+      "id": "edge-996188ef991c",
+      "fromNode": "node-ac8b254bb630",
+      "fromSide": "right",
+      "toNode": "node-ac8617757914",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "5"
+    }
+  ]
+}

@@ -1,0 +1,286 @@
+{
+  "schema_version": "1.0",
+  "title": "Java 后端学习路线（15 分支导图）",
+  "kind": "mindmap",
+  "root": "root",
+  "nodes": [
+    {
+      "id": "root",
+      "label": "Java 后端学习路线",
+      "parent": null,
+      "width": 430,
+      "height": 150
+    },
+    {
+      "id": "branch-1",
+      "label": "环境准备",
+      "parent": "root",
+      "order": 0
+    },
+    {
+      "id": "branch-1-1",
+      "label": "JDK 与构建工具",
+      "parent": "branch-1",
+      "order": 0
+    },
+    {
+      "id": "branch-1-2",
+      "label": "IDE 与调试配置",
+      "parent": "branch-1",
+      "order": 1
+    },
+    {
+      "id": "branch-2",
+      "label": "语法基础",
+      "parent": "root",
+      "order": 1
+    },
+    {
+      "id": "branch-2-1",
+      "label": "变量与类型",
+      "parent": "branch-2",
+      "order": 0
+    },
+    {
+      "id": "branch-2-2",
+      "label": "控制流与异常",
+      "parent": "branch-2",
+      "order": 1
+    },
+    {
+      "id": "branch-3",
+      "label": "面向对象",
+      "parent": "root",
+      "order": 2
+    },
+    {
+      "id": "branch-3-1",
+      "label": "封装与继承",
+      "parent": "branch-3",
+      "order": 0
+    },
+    {
+      "id": "branch-3-2",
+      "label": "接口与抽象类",
+      "parent": "branch-3",
+      "order": 1
+    },
+    {
+      "id": "branch-4",
+      "label": "集合框架",
+      "parent": "root",
+      "order": 3
+    },
+    {
+      "id": "branch-4-1",
+      "label": "List 与 Set",
+      "parent": "branch-4",
+      "order": 0
+    },
+    {
+      "id": "branch-4-2",
+      "label": "Map 与迭代器",
+      "parent": "branch-4",
+      "order": 1
+    },
+    {
+      "id": "branch-5",
+      "label": "泛型",
+      "parent": "root",
+      "order": 4
+    },
+    {
+      "id": "branch-5-1",
+      "label": "类型擦除",
+      "parent": "branch-5",
+      "order": 0
+    },
+    {
+      "id": "branch-5-2",
+      "label": "通配符边界",
+      "parent": "branch-5",
+      "order": 1
+    },
+    {
+      "id": "branch-6",
+      "label": "函数式",
+      "parent": "root",
+      "order": 5
+    },
+    {
+      "id": "branch-6-1",
+      "label": "Lambda 与函数接口",
+      "parent": "branch-6",
+      "order": 0
+    },
+    {
+      "id": "branch-6-2",
+      "label": "Stream 流水线",
+      "parent": "branch-6",
+      "order": 1
+    },
+    {
+      "id": "branch-7",
+      "label": "并发基础",
+      "parent": "root",
+      "order": 6
+    },
+    {
+      "id": "branch-7-1",
+      "label": "线程与锁",
+      "parent": "branch-7",
+      "order": 0
+    },
+    {
+      "id": "branch-7-2",
+      "label": "并发容器",
+      "parent": "branch-7",
+      "order": 1
+    },
+    {
+      "id": "branch-8",
+      "label": "JVM 内存",
+      "parent": "root",
+      "order": 7
+    },
+    {
+      "id": "branch-8-1",
+      "label": "堆与栈",
+      "parent": "branch-8",
+      "order": 0
+    },
+    {
+      "id": "branch-8-2",
+      "label": "垃圾回收算法",
+      "parent": "branch-8",
+      "order": 1
+    },
+    {
+      "id": "branch-9",
+      "label": "类加载",
+      "parent": "root",
+      "order": 8
+    },
+    {
+      "id": "branch-9-1",
+      "label": "双亲委派",
+      "parent": "branch-9",
+      "order": 0
+    },
+    {
+      "id": "branch-9-2",
+      "label": "字节码与增强",
+      "parent": "branch-9",
+      "order": 1
+    },
+    {
+      "id": "branch-10",
+      "label": "I/O 与 NIO",
+      "parent": "root",
+      "order": 9
+    },
+    {
+      "id": "branch-10-1",
+      "label": "字节流与字符流",
+      "parent": "branch-10",
+      "order": 0
+    },
+    {
+      "id": "branch-10-2",
+      "label": "Selector 与 Channel",
+      "parent": "branch-10",
+      "order": 1
+    },
+    {
+      "id": "branch-11",
+      "label": "网络编程",
+      "parent": "root",
+      "order": 10
+    },
+    {
+      "id": "branch-11-1",
+      "label": "HTTP 客户端",
+      "parent": "branch-11",
+      "order": 0
+    },
+    {
+      "id": "branch-11-2",
+      "label": "序列化与协议",
+      "parent": "branch-11",
+      "order": 1
+    },
+    {
+      "id": "branch-12",
+      "label": "构建与依赖",
+      "parent": "root",
+      "order": 11
+    },
+    {
+      "id": "branch-12-1",
+      "label": "Maven 生命周期",
+      "parent": "branch-12",
+      "order": 0
+    },
+    {
+      "id": "branch-12-2",
+      "label": "依赖冲突排查",
+      "parent": "branch-12",
+      "order": 1
+    },
+    {
+      "id": "branch-13",
+      "label": "测试",
+      "parent": "root",
+      "order": 12
+    },
+    {
+      "id": "branch-13-1",
+      "label": "单元测试",
+      "parent": "branch-13",
+      "order": 0
+    },
+    {
+      "id": "branch-13-2",
+      "label": "集成测试与容器",
+      "parent": "branch-13",
+      "order": 1
+    },
+    {
+      "id": "branch-14",
+      "label": "文档与规范",
+      "parent": "root",
+      "order": 13
+    },
+    {
+      "id": "branch-14-1",
+      "label": "注释与 Javadoc",
+      "parent": "branch-14",
+      "order": 0
+    },
+    {
+      "id": "branch-14-2",
+      "label": "编码规范",
+      "parent": "branch-14",
+      "order": 1
+    },
+    {
+      "id": "branch-15",
+      "label": "发布与运维",
+      "parent": "root",
+      "order": 14
+    },
+    {
+      "id": "branch-15-1",
+      "label": "打包与部署",
+      "parent": "branch-15",
+      "order": 0
+    },
+    {
+      "id": "branch-15-2",
+      "label": "日志与监控",
+      "parent": "branch-15",
+      "order": 1
+    }
+  ],
+  "uncertain": []
+}

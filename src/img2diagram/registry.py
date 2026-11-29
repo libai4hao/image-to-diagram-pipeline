@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .render_canvas import dumps_canvas
-from .render_mermaid import render_mermaid
+from .render_mermaid import MERMAID_CAPABILITIES, render_mermaid
 
 Renderer = Callable[[dict[str, Any]], str]
 
@@ -35,6 +35,7 @@ class RendererSpec:
     builtin: bool = False
     wants_layout: bool = False  # True -> render(graph, layout)
     accepts_warnings: bool = False  # True -> render(graph, warnings=list)
+    capabilities: frozenset[str] = frozenset()  # fields rendered losslessly
 
 
 def _canvas_render(graph: dict[str, Any], plan: Any) -> str:
@@ -71,6 +72,7 @@ class RendererRegistry:
         builtin: bool = False,
         wants_layout: bool = False,
         accepts_warnings: bool = False,
+        capabilities: frozenset[str] = frozenset(),
     ) -> None:
         self._check_mutable()
         key = name.strip().lower()
@@ -93,6 +95,7 @@ class RendererRegistry:
         self._renderers[key] = RendererSpec(
             key, suffix, renderer, builtin=builtin,
             wants_layout=wants_layout, accepts_warnings=accepts_warnings,
+            capabilities=frozenset(capabilities),
         )
 
     def unregister(self, name: str) -> None:
@@ -143,8 +146,14 @@ class RendererRegistry:
 
 
 DEFAULT_REGISTRY = RendererRegistry()
-DEFAULT_REGISTRY.register("canvas", _canvas_render, extension=".canvas", builtin=True, wants_layout=True)
-DEFAULT_REGISTRY.register("mermaid", render_mermaid, extension=".md", builtin=True, accepts_warnings=True)
+DEFAULT_REGISTRY.register(
+    "canvas", _canvas_render, extension=".canvas", builtin=True, wants_layout=True,
+    capabilities=frozenset({"label", "description", "shape", "edge_label", "coordinates", "undirected"}),
+)
+DEFAULT_REGISTRY.register(
+    "mermaid", render_mermaid, extension=".md", builtin=True, accepts_warnings=True,
+    capabilities=MERMAID_CAPABILITIES,
+)
 
 
 def register_renderer(

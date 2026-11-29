@@ -41,7 +41,7 @@
 - 从第二张源图 `Y=593` 开始优先覆盖，避开第一张底部的视频字幕/控件
 - 识别后保留九个一级主题：QT、环境搭建、数据结构及算法、基础入门、Linux网络编程、编程语言、Linux系统编程、设计模式、Makefile
 
-`samples/spring-mvc/` 则保留 Spring MVC 线性执行流程，用来验证 `process` 图类型。`samples/swot-flat-management/` 是第三个样例，验证 `matrix` / `swot` 四象限布局，原始条目按用户图片转录。三个样例共用同一套 CLI 和渲染入口，各图类型使用各自的布局策略。
+`samples/spring-mvc/` 则保留 Spring MVC 线性执行流程，用来验证 `process` 图类型。`samples/swot-flat-management/` 是第三个样例，验证 `matrix` / `swot` 四象限布局，原始条目按用户图片转录。`samples/mindmap-branches-15/` 是纯 graph 样例（无原始截图），用于覆盖导图超过 9 个一级分支时的 balanced 布局。四个样例共用同一套 CLI 和渲染入口，各图类型使用各自的布局策略。
 
 ## Windows 11 安装
 
@@ -84,8 +84,10 @@ img2diagram merge `
 也可以安装 `auto-stitch` 可选依赖后尝试特征点自动对齐：
 
 ```powershell
-img2diagram merge image-a.png image-b.png --auto -o merged.png
+img2diagram merge image-a.png image-b.png --auto --output merged.png
 ```
+
+`merge` 支持 `-o` / `--output`（必填）、`--offset`、`--auto`、`--prefer-second-from-y`、`--clear-uncovered`、`--crop-bottom`。
 
 自动对齐适用于相同缩放、轻微平移且有充足重叠特征的截图；若截图缩放、旋转或压缩差异大，优先手动提供偏移量。
 
@@ -145,6 +147,7 @@ img2diagram run `
 img2diagram render .\samples\linux-roadmap\graph.json --format both --output-dir .\build\linux-roadmap
 img2diagram render .\samples\spring-mvc\graph.json --format both --output-dir .\build\spring-mvc
 img2diagram render .\samples\swot-flat-management\graph.json --format both --output-dir .\build\swot
+img2diagram render .\samples\mindmap-branches-15\graph.json --format both --output-dir .\build\mindmap-15
 ```
 
 ## Obsidian 使用
@@ -176,7 +179,8 @@ image-to-diagram-pipeline/
 ├── samples/
 │   ├── linux-roadmap/         # 本次两张图的合并学习路线图
 │   ├── spring-mvc/            # 流程图样例
-│   └── swot-flat-management/  # SWOT 四象限样例
+│   ├── swot-flat-management/  # SWOT 四象限样例
+│   └── mindmap-branches-15/   # 15 个一级分支的导图样例（纯 graph）
 ├── templates/
 │   ├── graph-template-matrix.json
 │   └── graph-template-swot.json
@@ -218,14 +222,14 @@ MIT
 
 ---
 
-## 其他项目调用与已有流程接入（v0.5.0）
+## 其他项目调用与已有流程接入（v0.5.1）
 
 本项目现在提供稳定的公开 Python API、HTTP 服务适配器、批处理 Manifest 和可插拔 Renderer。推荐让业务项目依赖公开接口，而不是复制内部代码。
 
 | 接入方式 | 适用情况 | 入口 |
 |---|---|---|
 | Python API | Python 服务、脚本、数据/文档流水线 | `from img2diagram import DiagramPipeline` |
-| HTTP API | Node.js、Java、.NET、其他语言 | `img2diagram serve` |
+| HTTP API | Node.js、Java、.NET、其他语言 | `img2diagram serve`（`--host` / `--port` / `--reload`） |
 | CLI | 既有 shell / PowerShell / CI 步骤 | `img2diagram render` / `run` |
 | Batch Manifest | 一个项目中有多张图或多个子项目 | `img2diagram batch manifest.json` |
 | Renderer Plugin | 输出到自有 Wiki、CMS 或其他文本格式 | `register_renderer()` |
@@ -247,6 +251,10 @@ print(result.graph_path, result.output_paths)
 ```
 
 若既有项目已经有 `graph.json`，只需 `load_graph()` + `render_graph()`，无需再次调用视觉模型。可选 HTTP API 通过 `pip install -e ".[api]"` 安装；可通过 `IMG2DIAGRAM_SERVICE_TOKEN` 开启 Bearer Token，安全部署注意事项见 [API 文档](docs/API.md)。
+
+### 安装卡在构建阶段时
+
+如果 `pip install -e .` 长时间停在 setuptools 构建（CPU 占用升高、迟迟不返回），改用非 editable 安装：`pip install .`，或从远端固定版本 `pip install "image-to-diagram-pipeline[extract] @ git+https://github.com/libai4hao/image-to-diagram-pipeline.git@v0.5.1"`。editable 安装只是开发期便利，运行时不需要。
 
 ### 批量接入
 

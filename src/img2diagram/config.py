@@ -17,6 +17,15 @@ from typing import Any
 _FIELDS = ("base_url", "api_key", "model", "timeout", "verify_tls")
 
 
+def _toml_loader():
+    """Return a TOML parser: stdlib on 3.11+, ``tomli`` on 3.10."""
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # Python 3.10
+        import tomli as tomllib
+    return tomllib
+
+
 def load_config_file(path: str | Path) -> dict[str, Any]:
     """Read a TOML (``tomllib``/``tomli``) or JSON config file."""
     file_path = Path(path)
@@ -24,11 +33,7 @@ def load_config_file(path: str | Path) -> dict[str, Any]:
     if file_path.suffix.lower() == ".json":
         data = json.loads(text)
     else:
-        try:
-            import tomllib
-        except ModuleNotFoundError:  # Python 3.10
-            import tomli as tomllib
-        data = tomllib.loads(text)
+        data = _toml_loader().loads(text)
     if not isinstance(data, dict):
         raise TypeError("config file must contain a table/object")
     return data

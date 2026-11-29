@@ -14,6 +14,35 @@ _MM_STRUCTURAL = re.compile(r"[()\[\]{}|`]")
 _MM_SHAPE_CHARS = str.maketrans({"(": "（", ")": "）", "[": "［", "]": "］", "{": "｛", "}": "｝"})
 _DESC_LIMIT = 160
 
+# Per-kind capability matrix: fields Mermaid renders losslessly for that kind.
+# Anything outside the set is handled by DEGRADATIONS, so no field is silently
+# dropped and callers can query what a given kind will do to their data.
+CAPABILITIES: dict[str, frozenset[str]] = {
+    "mindmap": frozenset({"label", "hierarchy"}),
+    "process": frozenset({"label", "shape", "edge_label", "undirected"}),
+    "graph": frozenset({"label", "shape", "edge_label", "undirected"}),
+    "matrix": frozenset({"quadrant", "items"}),
+}
+
+DEGRADATIONS: dict[str, dict[str, str]] = {
+    "mindmap": {"description": "无损：输出为『备注：』子叶子"},
+    "process": {"description": "有损：并入节点标签，超过 160 字截断并告警"},
+    "graph": {"description": "有损：并入节点标签，超过 160 字截断并告警"},
+    "matrix": {"item.description": "有损：并入条目标签，超过 160 字截断并告警"},
+}
+
+MERMAID_CAPABILITIES = frozenset().union(*CAPABILITIES.values())
+
+
+def capabilities(kind: str) -> frozenset[str]:
+    """Native field support for one diagram kind (empty set if unknown)."""
+    return CAPABILITIES.get(kind, frozenset())
+
+
+def degradations(kind: str) -> dict[str, str]:
+    """How non-native fields of this kind are preserved rather than dropped."""
+    return dict(DEGRADATIONS.get(kind, {}))
+
 
 def _fit_description(text: Any, where: str, warnings: list[str] | None) -> str:
     """Inline a description into a flowchart/matrix label, truncating loudly.
@@ -104,7 +133,9 @@ def render_mermaid(graph: dict[str, Any], *, warnings: list[str] | None = None) 
                 for index, item in enumerate(quadrant["items"], 1):
                     label = item if isinstance(item, str) else item["label"]
                     line = f"{index}. {label}"
-                    if isinstance(item, dict) and item.get("description"):
+                    if isinstance(item, dict) and item.get("description") and (
+                        "item.description" not in CAPABILITIES["matrix"]
+                    ):
                         line += "<br/>" + _fit_description(
                             item["description"], f"矩阵条目「{label}」", warnings
                         )
@@ -135,7 +166,7 @@ def render_mermaid(graph: dict[str, Any], *, warnings: list[str] | None = None) 
         def walk(parent_id: str, depth: int) -> None:
             for node in children[parent_id]:
                 lines.append("  " * (depth + 1) + _mindmap_label(node["label"]))
-                if node.get("description"):
+                if node.get("description") and "description" not in CAPABILITIES["mindmap"]:
                     # mindmap supports child nodes: keep the description as a
                     # readable leaf instead of silently dropping it.
                     lines.append(
@@ -156,7 +187,7 @@ def render_mermaid(graph: dict[str, Any], *, warnings: list[str] | None = None) 
         node_id = node_ids[node["id"]]
         shape = node.get("shape", "rect")
         label = _escape(node["label"])
-        if node.get("description"):
+        if node.get("description") and "description" not in capabilities(graph["kind"]):
             label += "<br/>" + _fit_description(
                 node["description"], f"节点「{node['label']}」", warnings
             )

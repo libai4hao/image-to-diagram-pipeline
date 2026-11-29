@@ -12,6 +12,7 @@ from img2diagram.cache import DirCache, cache_key
 from img2diagram.config import resolve
 from img2diagram.pipeline import reconcile
 from img2diagram.registry import DEFAULT_REGISTRY, RendererRegistrationError
+from img2diagram.render_mermaid import render_mermaid
 
 
 def _png(path, size=(8, 8)):
@@ -149,3 +150,92 @@ def test_oversized_image_is_downscaled(tmp_path):
     raw = base64.b64decode(url.split(",", 1)[1])
     with Image.open(io.BytesIO(raw)) as decoded:
         assert max(decoded.size) <= ex.MAX_EDGE
+
+
+def test_force_refresh_replaces_cache_entry(tmp_path, monkeypatch):
+    image = _png(tmp_path / "in.png")
+    cache = DirCache(tmp_path / "cache")
+    calls = []
+
+    def fake_extract(self, images, **kwargs):
+        calls.append(1)
+        return {"schema_version": "1.0", "title": f"t{len(calls)}", "kind": "graph",
+                "nodes": [{"id": "a", "label": "A"}], "edges": []}
+
+    monkeypatch.setattr(DiagramPipeline, "extract", fake_extract)
+    pipe = DiagramPipeline(PipelineConfig(), cache=cache)
+    pipe.run([image], output_dir=tmp_path / "out")
+    pipe.run([image], output_dir=tmp_path / "out", force_refresh=True)
+    assert len(calls) == 2
+    # force_refresh 后缓存应已是新结果，再普通 run 不再调用
+    result = pipe.run([image], output_dir=tmp_path / "out")
+    assert len(calls) == 2
+    assert result.graph["title"] == "t2"
+
+
+def test_single_flight_collapses_concurrent_identical_runs(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    image = _png(tmp_path / "in.png")
+    cache = DirCache(tmp_path / "cache")
+    calls = []
+
+    def slow_extract(self, images, **kwargs):
+        calls.append(1)
+        time.sleep(0.15)
+        return {"schema_version": "1.0", "title": "t", "kind": "graph",
+                "nodes": [{"id": "a", "label": "A"}], "edges": []}
+
+    monkeypatch.setattr(DiagramPipeline, "extract", slow_extract)
+    pipe = DiagramPipeline(PipelineConfig(), cache=cache)
+    threads = [
+        threading.Thread(target=lambda: pipe.run([image], output_dir=tmp_path / "out"))
+        for _ in range(3)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    # 三个并发同键请求只应触发一次上游提取
+    assert len(calls) == 1
+
+
+# ---------------------------------------------------------------- capabilities
+def test_mermaid_capability_table_matches_behaviour():
+    from img2diagram.render_mermaid import CAPABILITIES, DEGRADATIONS, capabilities
+
+    mindmap = {"schema_version": "1.0", "title": "mm", "kind": "mindmap", "root": "r",
+               "nodes": [{"id": "r", "label": "R"}, {"id": "a", "label": "A", "parent": "r",
+                          "description": "说明"}]}
+    assert "description" not in capabilities("mindmap")
+    assert "description" in DEGRADATIONS["mindmap"]
+    assert "备注：说明" in render_mermaid(mindmap)
+
+    process = {"schema_version": "1.0", "title": "p", "kind": "process",
+               "nodes": [{"id": "a", "label": "A", "description": "说明"}], "edges": []}
+    assert "description" not in CAPABILITIES["process"]
+    assert "说明" in render_mermaid(process)
+
+    for kind in ("mindmap", "process", "graph", "matrix"):
+        assert kind in CAPABILITIES and kind in DEGRADATIONS
+
+
+def test_registry_exposes_capabilities():
+    canvas = DEFAULT_REGISTRY.get("canvas")
+    mermaid = DEFAULT_REGISTRY.get("mermaid")
+    assert "coordinates" in canvas.capabilities
+    assert "description" not in mermaid.capabilities
+
+
+# ---------------------------------------------------------------------- tomli
+def test_toml_fallback_parser_matches_stdlib(tmp_path, monkeypatch):
+    tomli = pytest.importorskip("tomli", reason="3.10 回退解析器未安装")
+    from img2diagram import config as cfg
+
+    text = 'base_url = "http://127.0.0.1:9/v1"\napi_key_env = "MY_KEY"\ntimeout = 12.5\n'
+    path = tmp_path / "config.toml"
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(cfg, "_toml_loader", lambda: tomli)
+    data = cfg.load_config_file(path)
+    assert data == {"base_url": "http://127.0.0.1:9/v1", "api_key_env": "MY_KEY", "timeout": 12.5}

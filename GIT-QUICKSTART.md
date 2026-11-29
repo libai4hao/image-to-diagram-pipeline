@@ -11,7 +11,7 @@ python -m pytest -q
 首次发布一个版本时：
 
 ```powershell
-git tag -a v0.5.0 -m "Image-to-Diagram Pipeline v0.5.0"
+git tag -a v0.5.1 -m "Image-to-Diagram Pipeline v0.5.1"
 ```
 
 关联自己的远程仓库（将地址替换为实际 Git 服务地址）：
@@ -27,11 +27,11 @@ git push -u origin main --tags
 
 ```powershell
 # Git 依赖，固定版本 tag
-python -m pip install "image-to-diagram-pipeline @ git+https://github.com/<你的账号>/image-to-diagram-pipeline.git@v0.5.0"
+python -m pip install "image-to-diagram-pipeline @ git+https://github.com/<你的账号>/image-to-diagram-pipeline.git@v0.5.1"
 
 # 或 Git 子模块
 git submodule add https://github.com/<你的账号>/image-to-diagram-pipeline.git tools/image-to-diagram-pipeline
-git -C tools/image-to-diagram-pipeline checkout v0.5.0
+git -C tools/image-to-diagram-pipeline checkout v0.5.1
 python -m pip install -e .\tools\image-to-diagram-pipeline
 ```
 

@@ -24,7 +24,7 @@ python -m pip install "image-to-diagram-pipeline[extract]"
 从 Git 仓库安装（将组织和仓库地址替换为实际地址）：
 
 ```powershell
-python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.5.0"
+python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.5.1"
 ```
 
 也可以使用 Git submodule，将本仓库固定到某个 tag 或 commit，再执行 `pip install -e ./vendor/image-to-diagram-pipeline`。
@@ -60,7 +60,7 @@ artifacts = render_graph(graph, ("canvas", "mermaid"))
 
 `render_graph` 只生成内存字符串，不读写文件；适合 Web 后端、编辑器插件和自定义存储。
 
-## 布局契约与选项（0.5.0）
+## 布局契约与选项（0.4.0 引入）
 
 所有渲染器消费同一份布局结果。布局入口只有一个：
 
@@ -90,6 +90,29 @@ artifacts = render_graph(graph, ("canvas",), layout_options=LayoutOptions.compat
 
 `LayoutOptions.compat()` 复现 0.4 之前的旧版几何（start 对齐、关闭交叉最小化与边侧分摊、环图全退网格），用于需要与旧输出逐字节一致的场景。文本度量默认用启发式 `HeuristicMeasurer`；可选 `FontMeasurer(font_path)` 用 Pillow 精确度量，布局与渲染共用同一实例。旧 `LayoutPlan` / `plan_positions` 仍可用，但会发出 `DeprecationWarning`。
 
+## 格式能力矩阵
+
+每个渲染器（更准确地说，每个「渲染器 × 图类型」组合）都会声明自己能**无损**渲染哪些字段；不在能力集合里的字段按降级表保留，不允许静默丢弃。
+
+```python
+from img2diagram import get_renderer
+from img2diagram.render_mermaid import capabilities, degradations
+
+get_renderer("canvas").capabilities     # {'label','description','shape','edge_label','coordinates','undirected'}
+capabilities("mindmap")                 # {'label','hierarchy'} —— 不含 description
+degradations("mindmap")                 # {'description': '无损：输出为『备注：』子叶子'}
+```
+
+内置能力表：
+
+| kind | 无损字段 | 降级 |
+| --- | --- | --- |
+| mindmap | label、hierarchy | description → 「备注：」子叶子（无损） |
+| process / graph | label、shape、edge_label、undirected | description → 并入标签，超 160 字截断并告警（有损） |
+| matrix | quadrant、items | 条目 description → 并入条目标签，超 160 字截断并告警（有损） |
+
+表与实际渲染行为绑定：降级代码读同一张表，改表即改行为，测试会校验两者一致。第三方渲染器可通过 `register_renderer(..., capabilities=frozenset({...}))`（或 `RendererRegistry.register`）声明自己的能力。
+
 ## 提取结果与请求意图的一致性（reconcile）
 
 提取之后、校验之前会执行一次 `reconcile()`，把请求里明确给出的信息与模型返回对齐，规则固定：
@@ -98,7 +121,7 @@ artifacts = render_graph(graph, ("canvas",), layout_options=LayoutOptions.compat
 - 软约束：`title` 用户显式给出时覆盖模型结果并告警「标题已按请求覆盖」；`direction` 请求指定则覆盖；mindmap 同级 `order` 缺失按输入顺序补齐、重复则告警。
 - 仅 JSON 解析失败沿用一次更严格提示词的重试，其余情况不重试。
 
-## 配置、缓存与并发（0.5.0）
+## 配置、缓存与并发（0.5.0 引入）
 
 配置按固定优先级合并：显式参数 > CLI 参数 > `IMG2DIAGRAM_*` 环境变量 > `OPENAI_*` 环境变量 > 配置文件 > 默认值。
 
@@ -113,7 +136,7 @@ config, provenance = PipelineConfig.from_sources(
 
 配置文件支持 TOML（Python 3.10 需 `tomli`，已作条件依赖）或 JSON；文件中不存明文密钥，只用 `api_key_env` 指向环境变量名。CLI 提供 `--config / --base-url / --model / --timeout / --no-verify-tls / --show-config`，`--show-config` 打印各项取值来源（密钥脱敏）。
 
-缓存只存通过校验的 graph JSON，键为 sha256(图片字节 + 规范化参数)，参数包含系统提示词哈希，因此升级提示词不会命中旧结果；渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 `~/.cache/img2diagram`，可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。
+缓存只存通过校验的 graph JSON，键为 sha256(图片字节 + 规范化参数)，参数包含系统提示词哈希，因此升级提示词不会命中旧结果；渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 `~/.cache/img2diagram`，可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。同一进程内，同键并发请求会被 single-flight 合并成一次上游调用，其余请求等锁后直接读缓存。
 
 并发护栏：进程内信号量限制同时上游调用数（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2），排队上限由 `IMG2DIAGRAM_QUEUE_TIMEOUT`（默认 30s）控制，超时返回 503 + `Retry-After`；单次请求最多 4 张图、总像素上限 40MP、长边超过 2048 先缩放再发送、上游 `max_tokens` 上限 8192。
 

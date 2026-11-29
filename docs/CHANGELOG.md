@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.1 - Capability Matrix, Single-Flight & Sample Coverage
+
+0.5.0 的收尾补丁：把「格式降级」从硬编码提升为可查询的能力矩阵，补上并发去重、样例覆盖与文档缺口，并修正一批文档与代码不一致的地方。
+
+- **能力矩阵（#9 结构落地）**：`render_mermaid` 现按图类型声明 `CAPABILITIES`（无损渲染字段）与 `DEGRADATIONS`（非原生字段的保留方式），降级代码直接读同一张表，改表即改行为；`RendererSpec.capabilities` 对外暴露，Canvas 声明 `coordinates`/`edge_label`/`description`，Mermaid 声明其能无损处理的字段。第三方渲染器可通过 `register_renderer(..., capabilities=...)` 声明能力。查询接口：`capabilities(kind)` / `degradations(kind)`。
+- **缓存 single-flight（#13 补齐）**：同进程内同键并发请求合并为一次上游调用，其余请求等锁后直接读缓存；`force_refresh` 在刷新后回写缓存。锁表按内容哈希管理，超过 512 条自动裁剪。新增并发测试：3 个同键并发 run 只触发 1 次提取。
+- **样例覆盖**：新增 `samples/mindmap-branches-15/`（15 个一级分支、46 节点、纯 graph 无截图），覆盖 >9 分支的 balanced 布局，16 张卡片无重叠；样例一致性门禁改为扫描 `samples/*/graph.json`，新增样例自动纳入。
+- **文档一致性修复**：`docs/API.md` 补齐 `density`/`hybrid_depth`/`DiagramLayout` 全字段/`RendererSpec` 字段/`IMG2DIAGRAM_CACHE_DIR`/reconcile 规则/环境变量读取时机；README 项目结构补 `__main__.py` 与 `cache.py`/`config.py`；“当前版本边界”的“后续升级为逐节点布局”改为 `density` 三档说明；README 补 `merge` 全部参数、`serve --reload`、`pip install -e` 卡住时的替代安装。
+- **Canvas 矩阵条目描述**：`items` 为对象时，`description` 输出为缩进子项，不再静默丢弃（Mermaid 侧同版起并入条目标签）。
+- **HTTP 适配器**：`/v1/diagrams/render` 使用启动时冻结的注册表快照，并返回 Mermaid 截断等渲染告警；`/v1/diagrams/convert` 并发饱和映射 503 + `Retry-After: 5`。
+- **测试**：新增能力表与行为一致性、single-flight、force-refresh 回写、tomli 回退解析、HTTP 渲染告警与 503 用例；文档门禁新增「模块/包必须全列」「环境变量双向核对」「用户可见布局选项」「文档 CLI 参数已注册」四项。测试总数 170 → 181，ruff 零告警。
+
 ## 0.5.0 - Mindmap Density, Format Degradation & Architecture Guards
 
 设计报告 M4 + M5（#6/#8/#9/#10/#12/#14/#11/#13）。M6 多图拼接仍单独排期。
