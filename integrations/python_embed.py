@@ -32,6 +32,6 @@ pipeline = DiagramPipeline(
 graph = load_graph(PROJECT_ROOT / "samples/spring-mvc/graph.json")
 artifacts = render_graph(graph, formats=("canvas", "mermaid"))
 for name, content in artifacts.items():
-    destination = PROJECT_ROOT / "build" / f"spring-mvc.{ 'canvas' if name == 'canvas' else 'md' }"
+    destination = PROJECT_ROOT / "build" / f"spring-mvc.{'canvas' if name == 'canvas' else 'md'}"
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(content, encoding="utf-8")

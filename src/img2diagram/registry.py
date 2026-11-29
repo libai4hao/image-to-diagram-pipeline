@@ -89,12 +89,14 @@ class RendererRegistry:
             if existing.name == key:
                 continue
             if existing.extension.lower() == suffix.lower():
-                raise RendererRegistrationError(
-                    f"Extension '{suffix}' is already used by renderer '{existing.name}'"
-                )
+                raise RendererRegistrationError(f"Extension '{suffix}' is already used by renderer '{existing.name}'")
         self._renderers[key] = RendererSpec(
-            key, suffix, renderer, builtin=builtin,
-            wants_layout=wants_layout, accepts_warnings=accepts_warnings,
+            key,
+            suffix,
+            renderer,
+            builtin=builtin,
+            wants_layout=wants_layout,
+            accepts_warnings=accepts_warnings,
             capabilities=frozenset(capabilities),
         )
 
@@ -133,12 +135,8 @@ class RendererRegistry:
         if key in self._renderers:
             return self._renderers[key]
         if key in self.load_errors:
-            raise RendererRegistrationError(
-                f"Renderer '{key}' failed to load: {self.load_errors[key]}"
-            )
-        raise RendererRegistrationError(
-            f"Unknown renderer '{name}'. Available: {', '.join(sorted(self._renderers))}"
-        )
+            raise RendererRegistrationError(f"Renderer '{key}' failed to load: {self.load_errors[key]}")
+        raise RendererRegistrationError(f"Unknown renderer '{name}'. Available: {', '.join(sorted(self._renderers))}")
 
     def list(self) -> tuple[str, ...]:
         self._ensure_loaded()
@@ -150,11 +148,19 @@ DEFAULT_REGISTRY = RendererRegistry()
 # ``shape`` is deliberately absent here (it is Mermaid-only) rather than
 # silently reported as lossless.
 DEFAULT_REGISTRY.register(
-    "canvas", _canvas_render, extension=".canvas", builtin=True, wants_layout=True,
+    "canvas",
+    _canvas_render,
+    extension=".canvas",
+    builtin=True,
+    wants_layout=True,
     capabilities=frozenset({"label", "description", "edge_label", "coordinates", "undirected"}),
 )
 DEFAULT_REGISTRY.register(
-    "mermaid", render_mermaid, extension=".md", builtin=True, accepts_warnings=True,
+    "mermaid",
+    render_mermaid,
+    extension=".md",
+    builtin=True,
+    accepts_warnings=True,
     capabilities=MERMAID_CAPABILITIES,
 )
 

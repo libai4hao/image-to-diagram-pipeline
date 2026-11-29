@@ -29,9 +29,7 @@ def test_public_api_save_and_render_to_disk(tmp_path):
     graph = load_graph(SPRING_GRAPH)
     path = save_graph(graph, tmp_path / "data" / "graph.json")
     assert json.loads(path.read_text(encoding="utf-8"))["kind"] == "process"
-    result = DiagramPipeline(PipelineConfig()).render(
-        graph, formats="both", output_dir=tmp_path / "rendered"
-    )
+    result = DiagramPipeline(PipelineConfig()).render(graph, formats="both", output_dir=tmp_path / "rendered")
     assert set(result.output_paths) == {"canvas", "mermaid"}
     assert all(Path(item).is_file() for item in result.output_paths.values())
     assert result.to_dict()["graph_path"] is None
@@ -46,9 +44,7 @@ def test_pipeline_run_uses_public_api_and_persists_graph(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline_module, "extract_graph", fake_extract_graph)
     image = tmp_path / "input.png"
     image.write_bytes(b"placeholder; mocked extractor does not read this")
-    result = DiagramPipeline().run(
-        [image], kind="process", title="Process", output_dir=tmp_path / "out"
-    )
+    result = DiagramPipeline().run([image], kind="process", title="Process", output_dir=tmp_path / "out")
     assert result.graph_path is not None
     assert Path(result.graph_path).is_file()
     assert Path(result.output_paths["canvas"]).is_file()
@@ -109,6 +105,7 @@ def test_pipeline_run_can_merge_overlapping_screenshots_before_extract(tmp_path,
     assert result.merged_image is not None and Path(result.merged_image).is_file()
     assert result.graph_path is not None and Path(result.graph_path).is_file()
 
+
 def test_version_matches_pyproject():
     """包内 __version__ 与 pyproject 的 version 必须一致，避免发布漂移。"""
     import img2diagram
@@ -150,7 +147,9 @@ def test_render_graph_rejects_a_plan_from_another_graph():
 
     graph = load_graph(SPRING_GRAPH)
     other = {
-        "schema_version": "1.0", "title": "other", "kind": "process",
+        "schema_version": "1.0",
+        "title": "other",
+        "kind": "process",
         "nodes": [{"id": "x", "label": "X"}, {"id": "y", "label": "Y"}],
         "edges": [{"from": "x", "to": "y"}],
     }

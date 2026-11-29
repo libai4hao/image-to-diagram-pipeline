@@ -58,16 +58,16 @@ def _mindmap(count: int) -> dict:
 
 def _matrix() -> dict:
     quadrants = []
-    for index, position in enumerate(
-        ("top-left", "top-right", "bottom-left", "bottom-right")
-    ):
-        quadrants.append({
-            "id": f"q{index}",
-            "label": f"Q{index}",
-            "position": position,
-            "color": "#1683D8",
-            "items": ["one", "two", "three"],
-        })
+    for index, position in enumerate(("top-left", "top-right", "bottom-left", "bottom-right")):
+        quadrants.append(
+            {
+                "id": f"q{index}",
+                "label": f"Q{index}",
+                "position": position,
+                "color": "#1683D8",
+                "items": ["one", "two", "three"],
+            }
+        )
     return {"schema_version": "1.0", "title": "matrix", "kind": "matrix", "quadrants": quadrants}
 
 

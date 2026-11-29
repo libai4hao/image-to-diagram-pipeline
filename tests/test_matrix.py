@@ -39,8 +39,8 @@ def test_swot_renders_mermaid_two_rows_and_all_items():
     graph = validate_graph(load_sample())
     mermaid = render_mermaid(graph)
     assert "flowchart TB" in mermaid
-    assert 'subgraph top_row' in mermaid
-    assert 'subgraph bottom_row' in mermaid
+    assert "subgraph top_row" in mermaid
+    assert "subgraph bottom_row" in mermaid
     assert "S 优势" in mermaid and "W 劣势" in mermaid
     assert "O 机会" in mermaid and "T 威胁" in mermaid
     assert "真正硬仗打起来时，不确定自身战斗力" in mermaid

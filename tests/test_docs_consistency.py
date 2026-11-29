@@ -48,10 +48,7 @@ def test_documents_do_not_reference_stale_versions():
 
 def test_readme_project_structure_lists_existing_modules():
     content = _text("README.md")
-    missing = [
-        name for name in re.findall(r"[├└]── (\w+\.py)", content)
-        if not (SRC / name).is_file()
-    ]
+    missing = [name for name in re.findall(r"[├└]── (\w+\.py)", content) if not (SRC / name).is_file()]
     assert missing == []
     assert (SRC / "schemas" / "graph.schema.json").is_file()
 
@@ -84,9 +81,19 @@ def test_documented_user_facing_layout_options_exist():
     names = {f.name for f in dataclasses.fields(LayoutOptions)}
     documented = set(re.findall(r"`(\w+)`", api))
     # 用户可见选项必须写明；纯几何常量允许只作整体说明
-    user_facing = {"fit", "coordinates", "density", "hybrid_depth", "align",
-                   "crossing_min", "cycle_backedge_ratio", "max_side_edges",
-                   "vary_parallel_edges", "long_edge_channels", "text_scale"}
+    user_facing = {
+        "fit",
+        "coordinates",
+        "density",
+        "hybrid_depth",
+        "align",
+        "crossing_min",
+        "cycle_backedge_ratio",
+        "max_side_edges",
+        "vary_parallel_edges",
+        "long_edge_channels",
+        "text_scale",
+    }
     assert user_facing - names == set()
     assert user_facing - documented == set()
 

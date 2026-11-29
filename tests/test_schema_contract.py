@@ -29,10 +29,17 @@ def _build_cases():
     bad_color = json.loads(json.dumps(valid))
     bad_color["nodes"][1]["color"] = "pink"
     nullable_node = json.loads(json.dumps(valid))
-    nullable_node["nodes"][0].update({
-        "description": None, "shape": None, "color": None,
-        "x": None, "y": None, "width": None, "height": None,
-    })
+    nullable_node["nodes"][0].update(
+        {
+            "description": None,
+            "shape": None,
+            "color": None,
+            "x": None,
+            "y": None,
+            "width": None,
+            "height": None,
+        }
+    )
     nullable_edge = json.loads(json.dumps(valid))
     if nullable_edge.get("edges"):
         nullable_edge["edges"][0].update({"label": None, "directed": None, "color": None})
@@ -40,14 +47,21 @@ def _build_cases():
     nullable_top.update({"direction": None, "uncertain": None})
     matrix = json.loads(MATRIX_SAMPLE.read_text(encoding="utf-8"))
     nullable_quadrant = json.loads(json.dumps(matrix))
-    nullable_quadrant["quadrants"][0].update({
-        "color": None, "fill": None, "x": None, "y": None, "width": None, "height": None,
-    })
+    nullable_quadrant["quadrants"][0].update(
+        {
+            "color": None,
+            "fill": None,
+            "x": None,
+            "y": None,
+            "width": None,
+            "height": None,
+        }
+    )
     bad_quadrant_width = json.loads(json.dumps(matrix))
     bad_quadrant_width["quadrants"][0]["width"] = -1
     null_mindmap_root = mutate(root=None)
     huge_coordinate = json.loads(json.dumps(valid))
-    huge_coordinate["nodes"][0]["x"] = 10 ** 1000
+    huge_coordinate["nodes"][0]["x"] = 10**1000
     return [
         pytest.param(valid, True, id="完整样例"),
         pytest.param(missing_version, False, id="缺少 schema_version"),

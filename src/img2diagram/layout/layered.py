@@ -54,9 +54,7 @@ def find_back_edges(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) ->
     return back
 
 
-def rank_levels(
-    ids: list[str], rank_edges: list[tuple[str, str]]
-) -> dict[str, int]:
+def rank_levels(ids: list[str], rank_edges: list[tuple[str, str]]) -> dict[str, int]:
     """Longest-path layering over a DAG (back edges already reversed)."""
     incoming = dict.fromkeys(ids, 0)
     outgoing: dict[str, list[str]] = {node_id: [] for node_id in ids}
@@ -86,9 +84,7 @@ def _node_boxes(
         width = int_field(node, "width", default_w)
         height = int_field(node, "height", default_h)
         if options.fit == "grow":
-            _, needed = measurer.card_size(
-                node["label"], node.get("description") or "", width=width
-            )
+            _, needed = measurer.card_size(node["label"], node.get("description") or "", width=width)
             height = max(height, needed)
         sizes[node["id"]] = (width, height)
     return sizes
@@ -233,8 +229,7 @@ def _auto_boxes(
         return sizes[node][1 if horizontal else 0]
 
     spans = {
-        level: sum(cross_size(n, s, d) for n, s, d in items)
-        + gutter_cross * max(0, len(items) - 1)
+        level: sum(cross_size(n, s, d) for n, s, d in items) + gutter_cross * max(0, len(items) - 1)
         for level, items in slots.items()
     }
     global_span = max(spans.values(), default=0)
@@ -257,13 +252,9 @@ def _auto_boxes(
     return boxes, levels, "layered", order
 
 
-def _resolve_strategy(
-    coverage: str, options: LayoutOptions
-) -> str:
+def _resolve_strategy(coverage: str, options: LayoutOptions) -> str:
     if options.coordinates == "strict" and coverage == "partial":
-        raise GraphValidationError(
-            "coordinates='strict' requires every node to carry x/y or none at all"
-        )
+        raise GraphValidationError("coordinates='strict' requires every node to carry x/y or none at all")
     if coverage == "all":
         return "manual"
     if coverage == "none":
@@ -271,9 +262,7 @@ def _resolve_strategy(
     return "manual" if options.coordinates == "manual" else "pinned"
 
 
-def _push_out(
-    box: Box, placed: list[Box], horizontal: bool, gutter_cross: int
-) -> Box:
+def _push_out(box: Box, placed: list[Box], horizontal: bool, gutter_cross: int) -> Box:
     """Slide along the cross axis to the first slot that overlaps nothing."""
     step = (box.h if horizontal else box.w) + gutter_cross
     candidate = box
@@ -323,11 +312,7 @@ def _assign_sides(
         elif index in back and strategy == "layered":
             plans.append(("bottom", "bottom") if horizontal else ("right", "right"))
         else:
-            plans.append(
-                _base_side(
-                    boxes[source], boxes[target], _fallback_sides(levels, direction, source, target)
-                )
-            )
+            plans.append(_base_side(boxes[source], boxes[target], _fallback_sides(levels, direction, source, target)))
     # Same node pair drawn more than once: rotate each extra copy so the
     # connections do not sit exactly on top of each other.
     if options.vary_parallel_edges:
@@ -397,9 +382,7 @@ def plan_layered(
     strategy = _resolve_strategy(coverage, options)
     warnings: list[str] = []
 
-    ideal, levels, auto_strategy, _order = _auto_boxes(
-        nodes, edges, sizes, direction, options, back
-    )
+    ideal, levels, auto_strategy, _order = _auto_boxes(nodes, edges, sizes, direction, options, back)
     horizontal = direction in {"LR", "RL"}
     _, gutter_cross = options.gutters(direction)
 
@@ -433,8 +416,10 @@ def plan_layered(
                 placed.append(box)
         order_key = sorted(
             (node for node in nodes if node["id"] not in boxes),
-            key=lambda n: (levels[n["id"]], _order.get(levels[n["id"]], []).index(n["id"])
-                           if n["id"] in _order.get(levels[n["id"]], []) else 0),
+            key=lambda n: (
+                levels[n["id"]],
+                _order.get(levels[n["id"]], []).index(n["id"]) if n["id"] in _order.get(levels[n["id"]], []) else 0,
+            ),
         )
         for node in order_key:
             box = _push_out(ideal[node["id"]], placed, horizontal, gutter_cross)
@@ -451,9 +436,7 @@ def plan_layered(
 
     if options.fit == "strict":
         for node in nodes:
-            _, needed = measurer.card_size(
-                node["label"], node.get("description") or "", width=sizes[node["id"]][0]
-            )
+            _, needed = measurer.card_size(node["label"], node.get("description") or "", width=sizes[node["id"]][0])
             if needed > sizes[node["id"]][1]:
                 warnings.append(f"节点 {node['id']} 文本超出显式高度，已按 strict 保留尺寸")
 

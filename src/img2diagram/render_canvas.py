@@ -111,16 +111,18 @@ def render_canvas(
         root_box = plan.boxes[root_id]
         root_canvas_id = _id("node", root_id)
         root_color = canvas_color(root_node.get("color")) or "4"
-        nodes.append({
-            "id": root_canvas_id,
-            "type": "text",
-            "text": f"# {_markdown_text(root_node['label'])}",
-            "x": root_box.x,
-            "y": root_box.y,
-            "width": root_box.w,
-            "height": root_box.h,
-            "color": root_color,
-        })
+        nodes.append(
+            {
+                "id": root_canvas_id,
+                "type": "text",
+                "text": f"# {_markdown_text(root_node['label'])}",
+                "x": root_box.x,
+                "y": root_box.y,
+                "width": root_box.w,
+                "height": root_box.h,
+                "color": root_color,
+            }
+        )
         branches = children[root_id]
         if plan.strategy == "tree":
             nodes_by_id = {n["id"]: n for n in graph["nodes"]}
@@ -141,54 +143,62 @@ def render_canvas(
                     lines.extend(_folded_lines(node, children))
                 elif node.get("description"):
                     lines.extend(["", _markdown_text(node["description"])])
-                nodes.append({
-                    "id": _id("node", node_id),
-                    "type": "text",
-                    "text": "\n".join(lines),
-                    "x": box.x,
-                    "y": box.y,
-                    "width": box.w,
-                    "height": box.h,
-                    "color": color,
-                })
+                nodes.append(
+                    {
+                        "id": _id("node", node_id),
+                        "type": "text",
+                        "text": "\n".join(lines),
+                        "x": box.x,
+                        "y": box.y,
+                        "width": box.w,
+                        "height": box.h,
+                        "color": color,
+                    }
+                )
             for edge_plan in plan.edges:
-                color = canvas_color(
-                    nodes_by_id[edge_plan.to_id].get("color")
-                ) or branch_color(branch_of.get(edge_plan.to_id, 0))
-                edges.append({
-                    "id": _id("edge", f"{edge_plan.from_id}:{edge_plan.to_id}:{edge_plan.index}"),
-                    "fromNode": _id("node", edge_plan.from_id),
-                    "fromSide": edge_plan.from_side,
-                    "toNode": _id("node", edge_plan.to_id),
-                    "toSide": edge_plan.to_side,
-                    "toEnd": "arrow",
-                    "color": color,
-                })
+                color = canvas_color(nodes_by_id[edge_plan.to_id].get("color")) or branch_color(
+                    branch_of.get(edge_plan.to_id, 0)
+                )
+                edges.append(
+                    {
+                        "id": _id("edge", f"{edge_plan.from_id}:{edge_plan.to_id}:{edge_plan.index}"),
+                        "fromNode": _id("node", edge_plan.from_id),
+                        "fromSide": edge_plan.from_side,
+                        "toNode": _id("node", edge_plan.to_id),
+                        "toSide": edge_plan.to_side,
+                        "toEnd": "arrow",
+                        "color": color,
+                    }
+                )
         else:
             for index, branch in enumerate(branches):
                 box = plan.boxes[branch["id"]]
                 edge_plan = plan.edges[index]
                 color = canvas_color(branch.get("color")) or branch_color(index)
                 node_canvas_id = _id("node", branch["id"])
-                nodes.append({
-                    "id": node_canvas_id,
-                    "type": "text",
-                    "text": _branch_text(branch, children),
-                    "x": box.x,
-                    "y": box.y,
-                    "width": box.w,
-                    "height": box.h,
-                    "color": color,
-                })
-                edges.append({
-                    "id": _id("edge", f"{root_id}:{branch['id']}"),
-                    "fromNode": root_canvas_id,
-                    "fromSide": edge_plan.from_side,
-                    "toNode": node_canvas_id,
-                    "toSide": edge_plan.to_side,
-                    "toEnd": "arrow",
-                    "color": color,
-                })
+                nodes.append(
+                    {
+                        "id": node_canvas_id,
+                        "type": "text",
+                        "text": _branch_text(branch, children),
+                        "x": box.x,
+                        "y": box.y,
+                        "width": box.w,
+                        "height": box.h,
+                        "color": color,
+                    }
+                )
+                edges.append(
+                    {
+                        "id": _id("edge", f"{root_id}:{branch['id']}"),
+                        "fromNode": root_canvas_id,
+                        "fromSide": edge_plan.from_side,
+                        "toNode": node_canvas_id,
+                        "toSide": edge_plan.to_side,
+                        "toEnd": "arrow",
+                        "color": color,
+                    }
+                )
     else:
         node_canvas_ids = {n["id"]: _id("node", n["id"]) for n in graph["nodes"]}
         for node in graph["nodes"]:
@@ -237,8 +247,11 @@ def dumps_canvas(
     options: LayoutOptions | None = None,
     measurer: TextMeasurer | None = None,
 ) -> str:
-    return json.dumps(
-        render_canvas(graph, plan, options=options, measurer=measurer),
-        ensure_ascii=False,
-        indent=2,
-    ) + "\n"
+    return (
+        json.dumps(
+            render_canvas(graph, plan, options=options, measurer=measurer),
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n"
+    )

@@ -12,6 +12,9 @@
 - **`PipelineConfig(timeout=...)`**：`nan` / `inf` 能通过原先的 `timeout <= 0` 校验并延迟到 HTTP 层才炸，现按文档改为「正有限数」。
 - **批处理输出目录冲突**：不同 job id 清洗后可能同名（`g/one` 与 `g-one` 都落到 `build/g-one`），后一个 job 会静默覆盖前一个的产物且报告仍写成功。现在在执行前直接拒绝。
 - **工程质量**：`pyproject.toml` 补上 `[tool.ruff]` 规则集（E/F/W/I/B/UP/C4/SIM/RUF/BLE，行宽 120，忽略中文全角标点误报）并清零 9 条告警；新增 `py.typed`（PEP 561）并纳入 wheel；新增 `.github/workflows/ci.yml`（Linux 3.10/3.13 + Windows 3.13 跑 lint 与测试，独立 job 构建 wheel 校验 `py.typed` 与 schema 打包）。测试总数 238 → 239。
+- **原子写入**：新增 `fsutil.write_text_atomic()`（同目录临时文件 + `os.replace`），`.canvas` / `.md` / `graph.json` / `batch-report.json` 全部改走它；中断不再留下半截文件。Windows 上并发写同一路径会触发 `WinError 5`，用短暂退避重试吸收（并发渲染同一输出目录是正常用法）。
+- **抽取可观测性**：`extract.py` 补 `logging`（起止耗时、端点、模型、图片像素、HTTP 状态、重试）；重试改为「剩余预算不足 2s 就不再重试」，直接返回首次的解析错误并说明预算耗尽，而不是再发一次注定超时的请求；单次请求的 `timeout` 也收敛到剩余预算内。
+- **格式化**：全库跑 `ruff format`（30 个文件重排，含 Markdown 内嵌 Python 示例），CI 增加 `ruff format --check`。测试总数 239 → 245。
 
 ## 0.5.1 - Capability Matrix, Single-Flight & Sample Coverage
 

@@ -19,9 +19,7 @@ from typing import Protocol
 
 
 class TextMeasurer(Protocol):
-    def card_size(
-        self, label: str, description: str = "", *, width: int, heading: bool = True
-    ) -> tuple[int, int]:
+    def card_size(self, label: str, description: str = "", *, width: int, heading: bool = True) -> tuple[int, int]:
         """Return (width, height) needed to show the text without overflow."""
         ...
 
@@ -44,9 +42,7 @@ class HeuristicMeasurer:
         self.text_scale = text_scale
 
     def _char_width(self, ch: str) -> float:
-        return self.font_px * (
-            1.0 if unicodedata.east_asian_width(ch) in {"W", "F"} else 0.55
-        )
+        return self.font_px * (1.0 if unicodedata.east_asian_width(ch) in {"W", "F"} else 0.55)
 
     def _line_count(self, text: str, usable: float) -> int:
         lines = 0
@@ -65,9 +61,7 @@ class HeuristicMeasurer:
             lines += count
         return max(1, lines)
 
-    def card_size(
-        self, label: str, description: str = "", *, width: int, heading: bool = True
-    ) -> tuple[int, int]:
+    def card_size(self, label: str, description: str = "", *, width: int, heading: bool = True) -> tuple[int, int]:
         usable = max(width - 2 * self.padding, self.font_px)
         line_px = self.font_px * self.line_height
         head_px = line_px * (self.heading_scale if heading else 1.0)
@@ -110,9 +104,7 @@ class FontMeasurer:
             lines += count
         return max(1, lines)
 
-    def card_size(
-        self, label: str, description: str = "", *, width: int, heading: bool = True
-    ) -> tuple[int, int]:
+    def card_size(self, label: str, description: str = "", *, width: int, heading: bool = True) -> tuple[int, int]:
         usable = max(width - 2 * self._fallback.padding, self.font_px)
         line_px = self.font_px * self._fallback.line_height
         head_px = line_px * (self._fallback.heading_scale if heading else 1.0)

@@ -140,12 +140,12 @@ def render_mermaid(graph: dict[str, Any], *, warnings: list[str] | None = None) 
                 for index, item in enumerate(quadrant["items"], 1):
                     label = item if isinstance(item, str) else item["label"]
                     line = f"{index}. {label}"
-                    if isinstance(item, dict) and item.get("description") and (
-                        "item.description" not in CAPABILITIES["matrix"]
+                    if (
+                        isinstance(item, dict)
+                        and item.get("description")
+                        and ("item.description" not in CAPABILITIES["matrix"])
                     ):
-                        line += "<br/>" + _fit_description(
-                            item["description"], f"矩阵条目「{label}」", warnings
-                        )
+                        line += "<br/>" + _fit_description(item["description"], f"矩阵条目「{label}」", warnings)
                     item_lines.append(line)
                 card_label = "<b>" + _escape(quadrant["label"]) + "</b>"
                 if item_lines:
@@ -157,11 +157,13 @@ def render_mermaid(graph: dict[str, Any], *, warnings: list[str] | None = None) 
             fill = safe_hex_color(quadrant.get("fill"), "#F7F7F7")
             stroke = safe_hex_color(quadrant.get("color"), "#777777")
             lines.append(f"  style {qid} fill:{fill},stroke:{stroke},color:#202020")
-        lines.extend([
-            "  style top_row fill:transparent,stroke:transparent",
-            "  style bottom_row fill:transparent,stroke:transparent",
-            "```",
-        ])
+        lines.extend(
+            [
+                "  style top_row fill:transparent,stroke:transparent",
+                "  style bottom_row fill:transparent,stroke:transparent",
+                "```",
+            ]
+        )
         return f"# {title}\n\n" + "\n".join(lines) + "\n"
 
     if graph["kind"] == "mindmap":
@@ -176,9 +178,7 @@ def render_mermaid(graph: dict[str, Any], *, warnings: list[str] | None = None) 
                 if node.get("description") and "description" not in CAPABILITIES["mindmap"]:
                     # mindmap supports child nodes: keep the description as a
                     # readable leaf instead of silently dropping it.
-                    lines.append(
-                        "  " * (depth + 2) + _mindmap_label("备注：" + str(node["description"]))
-                    )
+                    lines.append("  " * (depth + 2) + _mindmap_label("备注：" + str(node["description"])))
                 walk(node["id"], depth + 1)
 
         walk(root, 1)
@@ -195,9 +195,7 @@ def render_mermaid(graph: dict[str, Any], *, warnings: list[str] | None = None) 
         shape = node.get("shape", "rect")
         label = _escape(node["label"])
         if node.get("description") and "description" not in capabilities(graph["kind"]):
-            label += "<br/>" + _fit_description(
-                node["description"], f"节点「{node['label']}」", warnings
-            )
+            label += "<br/>" + _fit_description(node["description"], f"节点「{node['label']}」", warnings)
         if shape == "round":
             lines.append(f'  {node_id}(("{label}"))')
         elif shape == "pill":

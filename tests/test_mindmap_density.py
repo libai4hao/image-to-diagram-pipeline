@@ -113,9 +113,13 @@ def test_mermaid_mindmap_keeps_description_as_leaf():
 
 def test_mermaid_flowchart_inlines_description_and_warns_on_truncation():
     graph = {
-        "schema_version": "1.0", "title": "fc", "kind": "process",
-        "nodes": [{"id": "a", "label": "A", "description": "短描述"},
-                  {"id": "b", "label": "B", "description": "长" * 300}],
+        "schema_version": "1.0",
+        "title": "fc",
+        "kind": "process",
+        "nodes": [
+            {"id": "a", "label": "A", "description": "短描述"},
+            {"id": "b", "label": "B", "description": "长" * 300},
+        ],
         "edges": [{"from": "a", "to": "b"}],
     }
     warnings = []
@@ -127,10 +131,16 @@ def test_mermaid_flowchart_inlines_description_and_warns_on_truncation():
 
 def test_mermaid_matrix_item_description_is_rendered():
     graph = {
-        "schema_version": "1.0", "title": "mx", "kind": "matrix",
+        "schema_version": "1.0",
+        "title": "mx",
+        "kind": "matrix",
         "quadrants": [
-            {"id": "q1", "label": "Q1", "position": "top-left",
-             "items": [{"label": "条目", "description": "条目说明"}]},
+            {
+                "id": "q1",
+                "label": "Q1",
+                "position": "top-left",
+                "items": [{"label": "条目", "description": "条目说明"}],
+            },
             {"id": "q2", "label": "Q2", "position": "top-right", "items": []},
             {"id": "q3", "label": "Q3", "position": "bottom-left", "items": []},
             {"id": "q4", "label": "Q4", "position": "bottom-right", "items": []},
@@ -146,7 +156,9 @@ def test_mermaid_matrix_item_description_is_rendered():
 
 def test_render_graph_collects_renderer_warnings():
     graph = {
-        "schema_version": "1.0", "title": "fc", "kind": "process",
+        "schema_version": "1.0",
+        "title": "fc",
+        "kind": "process",
         "nodes": [{"id": "a", "label": "A", "description": "长" * 300}],
         "edges": [],
     }

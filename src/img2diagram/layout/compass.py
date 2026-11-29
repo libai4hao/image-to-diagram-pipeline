@@ -98,9 +98,7 @@ def _compass(
         dx, dy, w, h, side = _preset(index, len(branches))
         width = int_field(branch, "width", w)
         height = int_field(branch, "height", h)
-        needed = measurer.card_size(
-            branch["label"], "\n".join(_subtree_lines(branch, children)), width=width
-        )[1]
+        needed = measurer.card_size(branch["label"], "\n".join(_subtree_lines(branch, children)), width=width)[1]
         if options.fit == "grow":
             height = max(height, needed)
         elif needed > height:
@@ -113,18 +111,18 @@ def _compass(
         )
         plans.append(EdgePlan(index, side, _OPPOSITE[side]))
     return DiagramLayout(
-        kind="mindmap", strategy="compass", boxes=boxes, edges=plans,
-        bounds=bounding_box(boxes), warnings=warnings,
+        kind="mindmap",
+        strategy="compass",
+        boxes=boxes,
+        edges=plans,
+        bounds=bounding_box(boxes),
+        warnings=warnings,
     )
 
 
 def _has_overlap(boxes: dict[str, Box]) -> bool:
     items = list(boxes.values())
-    return any(
-        left.overlaps(right)
-        for index, left in enumerate(items)
-        for right in items[index + 1:]
-    )
+    return any(left.overlaps(right) for index, left in enumerate(items) for right in items[index + 1 :])
 
 
 def _balanced(
@@ -137,12 +135,7 @@ def _balanced(
 ) -> DiagramLayout:
     width = options.mindmap_branch_width
     gutter = options.mindmap_gutter
-    heights = [
-        measurer.card_size(
-            b["label"], "\n".join(_subtree_lines(b, children)), width=width
-        )[1]
-        for b in branches
-    ]
+    heights = [measurer.card_size(b["label"], "\n".join(_subtree_lines(b, children)), width=width)[1] for b in branches]
     left: list[int] = []
     right: list[int] = []
     lh = rh = 0
@@ -160,34 +153,27 @@ def _balanced(
     cursor = top
     for index in left:
         h = heights[index]
-        boxes[branches[index]["id"]] = Box(
-            int(root_box.x - options.mindmap_hgap - width), int(cursor), width, h
-        )
+        boxes[branches[index]["id"]] = Box(int(root_box.x - options.mindmap_hgap - width), int(cursor), width, h)
         plans.append(EdgePlan(index, "left", "right"))
         cursor += h + gutter
     cursor = top
     for index in right:
         h = heights[index]
-        boxes[branches[index]["id"]] = Box(
-            int(root_box.right + options.mindmap_hgap), int(cursor), width, h
-        )
+        boxes[branches[index]["id"]] = Box(int(root_box.right + options.mindmap_hgap), int(cursor), width, h)
         plans.append(EdgePlan(index, "right", "left"))
         cursor += h + gutter
     plans.sort(key=lambda plan: plan.index)
     warnings: list[str] = []
-    ignored = [
-        branch["id"]
-        for branch in branches
-        if branch.get("x") is not None or branch.get("y") is not None
-    ]
+    ignored = [branch["id"] for branch in branches if branch.get("x") is not None or branch.get("y") is not None]
     if ignored:
-        warnings.append(
-            "分支数超过罗盘预设，已改用双列堆叠布局，忽略分支显式坐标："
-            + ", ".join(ignored)
-        )
+        warnings.append("分支数超过罗盘预设，已改用双列堆叠布局，忽略分支显式坐标：" + ", ".join(ignored))
     return DiagramLayout(
-        kind="mindmap", strategy="balanced", boxes=boxes, edges=plans,
-        bounds=bounding_box(boxes), warnings=warnings,
+        kind="mindmap",
+        strategy="balanced",
+        boxes=boxes,
+        edges=plans,
+        bounds=bounding_box(boxes),
+        warnings=warnings,
     )
 
 
@@ -215,10 +201,7 @@ def _tree(
         node = nodes_by_id[nid]
         folded = "" if options.density == "node" else "\n".join(_subtree_lines(node, children))
         height[nid] = measurer.card_size(node["label"], folded, width=width)[1]
-    kids = {
-        nid: [c["id"] for c in children[nid] if c["id"] in independent]
-        for nid in independent
-    }
+    kids = {nid: [c["id"] for c in children[nid] if c["id"] in independent] for nid in independent}
     block: dict[str, int] = {}
 
     def block_height(nid: str) -> int:
@@ -237,9 +220,7 @@ def _tree(
     def place(nid: str, d: int, top: float) -> None:
         bh = block_height(nid)
         y = top + (bh - height[nid]) / 2
-        boxes[nid] = Box(
-            root_box.x + d * (width + options.mindmap_hgap), int(y), width, height[nid]
-        )
+        boxes[nid] = Box(root_box.x + d * (width + options.mindmap_hgap), int(y), width, height[nid])
         cursor = top
         for child in kids[nid]:
             plans.append(EdgePlan(len(plans), "right", "left", from_id=nid, to_id=child))
@@ -251,17 +232,20 @@ def _tree(
     ignored = [
         node["id"]
         for node in graph["nodes"]
-        if node["id"] != graph["root"]
-        and (node.get("x") is not None or node.get("y") is not None)
+        if node["id"] != graph["root"] and (node.get("x") is not None or node.get("y") is not None)
     ]
     if ignored:
         warnings.append(
-            f"density='{options.density}' 按树结构重新放置节点，忽略非根节点显式坐标："
-            + ", ".join(ignored)
+            f"density='{options.density}' 按树结构重新放置节点，忽略非根节点显式坐标：" + ", ".join(ignored)
         )
     return DiagramLayout(
-        kind="mindmap", strategy="tree", boxes=boxes, edges=plans,
-        bounds=bounding_box(boxes), density=options.density, warnings=warnings,
+        kind="mindmap",
+        strategy="tree",
+        boxes=boxes,
+        edges=plans,
+        bounds=bounding_box(boxes),
+        density=options.density,
+        warnings=warnings,
     )
 
 

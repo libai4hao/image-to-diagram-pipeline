@@ -54,9 +54,9 @@ def test_batch_manifest_rejects_paths_outside_allowed_root(tmp_path):
     outside.write_bytes(sample.read_bytes())
     manifest = inside / "manifest.json"
     manifest.write_text(
-        json.dumps({"manifest_version": 1, "jobs": [
-            {"id": "escape", "graph": "../outside.json", "output_dir": "out"}
-        ]}),
+        json.dumps(
+            {"manifest_version": 1, "jobs": [{"id": "escape", "graph": "../outside.json", "output_dir": "out"}]}
+        ),
         encoding="utf-8",
     )
 
@@ -75,9 +75,9 @@ def test_batch_python_api_preserves_legacy_trusted_manifest_default(tmp_path):
     outside.write_bytes(sample.read_bytes())
     manifest = inside / "manifest.json"
     manifest.write_text(
-        json.dumps({"manifest_version": 1, "jobs": [
-            {"id": "legacy", "graph": "../outside.json", "output_dir": "out"}
-        ]}),
+        json.dumps(
+            {"manifest_version": 1, "jobs": [{"id": "legacy", "graph": "../outside.json", "output_dir": "out"}]}
+        ),
         encoding="utf-8",
     )
 
@@ -110,9 +110,9 @@ def test_batch_manifest_can_use_an_explicit_trusted_root(tmp_path):
     local_sample.write_bytes(sample.read_bytes())
     manifest = inside / "manifest.json"
     manifest.write_text(
-        json.dumps({"manifest_version": 1, "jobs": [
-            {"id": "trusted", "graph": "../sample.json", "output_dir": "../out"}
-        ]}),
+        json.dumps(
+            {"manifest_version": 1, "jobs": [{"id": "trusted", "graph": "../sample.json", "output_dir": "../out"}]}
+        ),
         encoding="utf-8",
     )
 
@@ -152,9 +152,9 @@ def test_batch_cli_accepts_explicit_trusted_root(tmp_path):
     local_sample.write_bytes(sample.read_bytes())
     manifest = inside / "manifest.json"
     manifest.write_text(
-        json.dumps({"manifest_version": 1, "jobs": [
-            {"id": "trusted", "graph": "../sample.json", "output_dir": "../out"}
-        ]}),
+        json.dumps(
+            {"manifest_version": 1, "jobs": [{"id": "trusted", "graph": "../sample.json", "output_dir": "../out"}]}
+        ),
         encoding="utf-8",
     )
 
@@ -170,9 +170,9 @@ def test_batch_cli_defaults_to_manifest_directory_boundary(tmp_path):
     local_sample.write_bytes(sample.read_bytes())
     manifest = inside / "manifest.json"
     manifest.write_text(
-        json.dumps({"manifest_version": 1, "jobs": [
-            {"id": "escape", "graph": "../sample.json", "output_dir": "../out"}
-        ]}),
+        json.dumps(
+            {"manifest_version": 1, "jobs": [{"id": "escape", "graph": "../sample.json", "output_dir": "../out"}]}
+        ),
         encoding="utf-8",
     )
 

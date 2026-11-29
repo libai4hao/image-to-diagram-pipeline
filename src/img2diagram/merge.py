@@ -79,8 +79,7 @@ def estimate_translation(image_a: Path, image_b: Path) -> tuple[int, int]:
         import numpy as np  # type: ignore
     except ImportError as exc:  # pragma: no cover - optional dependency
         raise RuntimeError(
-            "Automatic alignment requires OpenCV. Install with: "
-            "pip install -e .[auto-stitch], or provide --offset X,Y."
+            "Automatic alignment requires OpenCV. Install with: pip install -e .[auto-stitch], or provide --offset X,Y."
         ) from exc
 
     _preflight_image(image_a)
@@ -100,9 +99,7 @@ def estimate_translation(image_a: Path, image_b: Path) -> tuple[int, int]:
     pairs = matcher.knnMatch(desc_b, desc_a, k=2)
     good = filter_ratio_matches(pairs)
     if len(good) < 8:
-        raise RuntimeError(
-            f"Only {len(good)} matching features found; supply a manual --offset."
-        )
+        raise RuntimeError(f"Only {len(good)} matching features found; supply a manual --offset.")
 
     pts_b = np.float32([key_b[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
     pts_a = np.float32([key_a[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
@@ -148,9 +145,7 @@ def merge_pair(
     _preflight_image(image_a)
     _preflight_image(image_b)
     for source in (image_a, image_b):
-        if output.resolve() == source.resolve() or (
-            output.exists() and os.path.samefile(output, source)
-        ):
+        if output.resolve() == source.resolve() or (output.exists() and os.path.samefile(output, source)):
             raise ValueError("Merge output must not overwrite an input image")
     if offset is None:
         offset = estimate_translation(image_a, image_b)

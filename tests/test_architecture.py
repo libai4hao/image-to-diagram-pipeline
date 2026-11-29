@@ -119,9 +119,14 @@ def test_pipeline_cache_separates_direction_constraints(tmp_path, monkeypatch):
 
     def fake_extract(paths, **kwargs):
         calls.append(1)
-        return {"schema_version": "1.0", "title": "t", "kind": "process", "direction": "TB",
-                "nodes": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
-                "edges": [{"from": "a", "to": "b"}]}
+        return {
+            "schema_version": "1.0",
+            "title": "t",
+            "kind": "process",
+            "direction": "TB",
+            "nodes": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+            "edges": [{"from": "a", "to": "b"}],
+        }
 
     monkeypatch.setattr("img2diagram.pipeline.extract_graph", fake_extract)
     pipe = DiagramPipeline(PipelineConfig(model="m"), cache=cache)
@@ -139,12 +144,19 @@ def test_pipeline_cache_uses_effective_environment_endpoint_and_model(tmp_path, 
     calls = []
 
     def fake_extract(paths, **kwargs):
-        calls.append((
-            kwargs["base_url"] or os.getenv("OPENAI_BASE_URL"),
-            kwargs["model"] or os.getenv("OPENAI_MODEL"),
-        ))
-        return {"schema_version": "1.0", "title": "t", "kind": "graph",
-                "nodes": [{"id": "a", "label": "A"}], "edges": []}
+        calls.append(
+            (
+                kwargs["base_url"] or os.getenv("OPENAI_BASE_URL"),
+                kwargs["model"] or os.getenv("OPENAI_MODEL"),
+            )
+        )
+        return {
+            "schema_version": "1.0",
+            "title": "t",
+            "kind": "graph",
+            "nodes": [{"id": "a", "label": "A"}],
+            "edges": [],
+        }
 
     monkeypatch.setattr("img2diagram.pipeline.extract_graph", fake_extract)
     monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:11434/v1")
@@ -163,9 +175,14 @@ def test_pipeline_cache_uses_effective_environment_endpoint_and_model(tmp_path, 
 
 def test_cache_hit_is_reconciled_without_mutating_cached_graph(tmp_path):
     image = _png(tmp_path / "in.png")
-    cached = {"schema_version": "1.0", "title": "old", "kind": "process", "direction": "TB",
-              "nodes": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
-              "edges": [{"from": "a", "to": "b"}]}
+    cached = {
+        "schema_version": "1.0",
+        "title": "old",
+        "kind": "process",
+        "direction": "TB",
+        "nodes": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+        "edges": [{"from": "a", "to": "b"}],
+    }
 
     class StubCache:
         def get(self, key):
@@ -186,12 +203,13 @@ def test_cache_hit_is_reconciled_without_mutating_cached_graph(tmp_path):
 def test_cache_hit_still_enforces_matrix_type(tmp_path):
     image = _png(tmp_path / "in.png")
     cached = {
-        "schema_version": "1.0", "title": "matrix", "kind": "matrix", "matrix_type": "generic",
+        "schema_version": "1.0",
+        "title": "matrix",
+        "kind": "matrix",
+        "matrix_type": "generic",
         "quadrants": [
             {"id": f"q{index}", "label": f"Q{index}", "position": position, "items": []}
-            for index, position in enumerate(
-                ("top-left", "top-right", "bottom-left", "bottom-right"), 1
-            )
+            for index, position in enumerate(("top-left", "top-right", "bottom-left", "bottom-right"), 1)
         ],
     }
 
@@ -203,9 +221,7 @@ def test_cache_hit_still_enforces_matrix_type(tmp_path):
             raise AssertionError("cache hit must not be rewritten")
 
     with pytest.raises(RenderingError, match="matrix_type"):
-        DiagramPipeline(cache=StubCache()).run(
-            [image], kind="matrix", matrix_type="swot", output_dir=tmp_path / "out"
-        )
+        DiagramPipeline(cache=StubCache()).run([image], kind="matrix", matrix_type="swot", output_dir=tmp_path / "out")
 
 
 def test_pipeline_run_uses_cache_and_force_refresh(tmp_path, monkeypatch):
@@ -215,8 +231,13 @@ def test_pipeline_run_uses_cache_and_force_refresh(tmp_path, monkeypatch):
 
     def fake_extract(self, images, **kwargs):
         calls.append(1)
-        return {"schema_version": "1.0", "title": "t", "kind": "graph",
-                "nodes": [{"id": "a", "label": "A"}], "edges": []}
+        return {
+            "schema_version": "1.0",
+            "title": "t",
+            "kind": "graph",
+            "nodes": [{"id": "a", "label": "A"}],
+            "edges": [],
+        }
 
     monkeypatch.setattr(DiagramPipeline, "extract", fake_extract)
     pipe = DiagramPipeline(PipelineConfig(), cache=cache)
@@ -265,8 +286,13 @@ def test_force_refresh_replaces_cache_entry(tmp_path, monkeypatch):
 
     def fake_extract(self, images, **kwargs):
         calls.append(1)
-        return {"schema_version": "1.0", "title": f"t{len(calls)}", "kind": "graph",
-                "nodes": [{"id": "a", "label": "A"}], "edges": []}
+        return {
+            "schema_version": "1.0",
+            "title": f"t{len(calls)}",
+            "kind": "graph",
+            "nodes": [{"id": "a", "label": "A"}],
+            "edges": [],
+        }
 
     monkeypatch.setattr(DiagramPipeline, "extract", fake_extract)
     pipe = DiagramPipeline(PipelineConfig(), cache=cache)
@@ -299,15 +325,17 @@ def test_single_flight_collapses_concurrent_identical_runs(tmp_path, monkeypatch
     def slow_extract(self, images, **kwargs):
         calls.append(1)
         time.sleep(0.15)
-        return {"schema_version": "1.0", "title": "t", "kind": "graph",
-                "nodes": [{"id": "a", "label": "A"}], "edges": []}
+        return {
+            "schema_version": "1.0",
+            "title": "t",
+            "kind": "graph",
+            "nodes": [{"id": "a", "label": "A"}],
+            "edges": [],
+        }
 
     monkeypatch.setattr(DiagramPipeline, "extract", slow_extract)
     pipe = DiagramPipeline(PipelineConfig(), cache=cache)
-    threads = [
-        threading.Thread(target=lambda: pipe.run([image], output_dir=tmp_path / "out"))
-        for _ in range(3)
-    ]
+    threads = [threading.Thread(target=lambda: pipe.run([image], output_dir=tmp_path / "out")) for _ in range(3)]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -320,15 +348,24 @@ def test_single_flight_collapses_concurrent_identical_runs(tmp_path, monkeypatch
 def test_mermaid_capability_table_matches_behaviour():
     from img2diagram.render_mermaid import CAPABILITIES, DEGRADATIONS, capabilities
 
-    mindmap = {"schema_version": "1.0", "title": "mm", "kind": "mindmap", "root": "r",
-               "nodes": [{"id": "r", "label": "R"}, {"id": "a", "label": "A", "parent": "r",
-                          "description": "说明"}]}
+    mindmap = {
+        "schema_version": "1.0",
+        "title": "mm",
+        "kind": "mindmap",
+        "root": "r",
+        "nodes": [{"id": "r", "label": "R"}, {"id": "a", "label": "A", "parent": "r", "description": "说明"}],
+    }
     assert "description" not in capabilities("mindmap")
     assert "description" in DEGRADATIONS["mindmap"]
     assert "备注：说明" in render_mermaid(mindmap)
 
-    process = {"schema_version": "1.0", "title": "p", "kind": "process",
-               "nodes": [{"id": "a", "label": "A", "description": "说明"}], "edges": []}
+    process = {
+        "schema_version": "1.0",
+        "title": "p",
+        "kind": "process",
+        "nodes": [{"id": "a", "label": "A", "description": "说明"}],
+        "edges": [],
+    }
     assert "description" not in CAPABILITIES["process"]
     assert "说明" in render_mermaid(process)
 

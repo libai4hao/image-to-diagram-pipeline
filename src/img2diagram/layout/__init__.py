@@ -60,9 +60,7 @@ class LayoutPlan:
     direction: str = "LR"
 
     def fallback_sides(self, source: str, target: str) -> tuple[str, str]:
-        forward = (self.levels.get(target, 0) >= self.levels.get(source, 0)) == (
-            self.direction in {"LR", "TB"}
-        )
+        forward = (self.levels.get(target, 0) >= self.levels.get(source, 0)) == (self.direction in {"LR", "TB"})
         if self.direction in {"TB", "BT"}:
             return ("bottom", "top") if forward else ("top", "bottom")
         return ("right", "left") if forward else ("left", "right")

@@ -158,9 +158,7 @@ def _validate_quadrant(index: int, quadrant: Any, seen_ids: set[str], seen_posit
         raise GraphValidationError(f"quadrants[{index}].label must be a non-empty string")
     position = quadrant.get("position")
     if not isinstance(position, str) or position not in MATRIX_POSITIONS:
-        raise GraphValidationError(
-            f"quadrants[{index}].position must be one of {sorted(MATRIX_POSITIONS)}"
-        )
+        raise GraphValidationError(f"quadrants[{index}].position must be one of {sorted(MATRIX_POSITIONS)}")
     if position in seen_positions:
         raise GraphValidationError(f"Duplicate matrix position: {position}")
     seen_positions.add(position)
@@ -175,45 +173,33 @@ def _validate_quadrant(index: int, quadrant: Any, seen_ids: set[str], seen_posit
     for field in ("width", "height"):
         value = quadrant.get(field)
         if value is not None and (not _is_finite_number(value) or value <= 0):
-            raise GraphValidationError(
-                f"quadrants[{index}].{field} must be a positive finite number"
-            )
+            raise GraphValidationError(f"quadrants[{index}].{field} must be a positive finite number")
     items = quadrant.get("items")
     if not isinstance(items, list):
         raise GraphValidationError(f"quadrants[{index}].items must be an array")
     for item_index, item in enumerate(items):
         if isinstance(item, str):
             if not item.strip():
-                raise GraphValidationError(
-                    f"quadrants[{index}].items[{item_index}] must not be empty"
-                )
+                raise GraphValidationError(f"quadrants[{index}].items[{item_index}] must not be empty")
         elif isinstance(item, dict):
             if _is_blank_text(item.get("label")):
-                raise GraphValidationError(
-                    f"quadrants[{index}].items[{item_index}].label must be a non-empty string"
-                )
+                raise GraphValidationError(f"quadrants[{index}].items[{item_index}].label must be a non-empty string")
         else:
-            raise GraphValidationError(
-                f"quadrants[{index}].items[{item_index}] must be a string or object"
-            )
+            raise GraphValidationError(f"quadrants[{index}].items[{item_index}] must be a string or object")
 
 
 def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(graph, dict):
         raise GraphValidationError("Graph root must be a JSON object")
     if graph.get("schema_version") != SCHEMA_VERSION:
-        raise GraphValidationError(
-            f"schema_version must be {SCHEMA_VERSION!r}, got {graph.get('schema_version')!r}"
-        )
+        raise GraphValidationError(f"schema_version must be {SCHEMA_VERSION!r}, got {graph.get('schema_version')!r}")
     if _is_blank_text(graph.get("title")):
         raise GraphValidationError("title must be a non-empty string")
     kind = graph.get("kind")
     if not isinstance(kind, str) or kind not in KINDS:
         raise GraphValidationError("kind must be one of: mindmap, process, graph, matrix")
     direction = graph.get("direction")
-    if direction is not None and (
-        not isinstance(direction, str) or direction not in DIRECTIONS
-    ):
+    if direction is not None and (not isinstance(direction, str) or direction not in DIRECTIONS):
         raise GraphValidationError(f"direction must be one of {sorted(DIRECTIONS)}")
     uncertain = graph.get("uncertain")
     if uncertain is not None:
@@ -242,9 +228,7 @@ def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
                 if parent is not None:
                     raise GraphValidationError("Root node must not have a parent")
             elif parent not in ids:
-                raise GraphValidationError(
-                    f"Mindmap node {node['id']} has missing parent {parent!r}"
-                )
+                raise GraphValidationError(f"Mindmap node {node['id']} has missing parent {parent!r}")
         state: dict[str, int] = {}
         for node in nodes:
             start = node["id"]
@@ -307,9 +291,7 @@ def child_map(graph: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
 def _order_key(node: dict[str, Any]) -> int:
     order = node.get("order", 0)
     if not isinstance(order, int) or isinstance(order, bool):
-        raise GraphValidationError(
-            f"node {node.get('id')!r} has non-integer order: {order!r}"
-        )
+        raise GraphValidationError(f"node {node.get('id')!r} has non-integer order: {order!r}")
     return order
 
 

@@ -29,10 +29,7 @@ def plan_quadrants(
         width = int_field(quadrant, "width", default_w)
         height = int_field(quadrant, "height", default_h)
         if options.fit == "grow":
-            items = [
-                item if isinstance(item, str) else item["label"]
-                for item in quadrant["items"]
-            ]
+            items = [item if isinstance(item, str) else item["label"] for item in quadrant["items"]]
             description = "\n".join(f"- {item}" for item in items)
             _, needed = measurer.card_size(quadrant["label"], description, width=width)
             height = max(height, needed)
@@ -59,9 +56,7 @@ def plan_quadrants(
         if quadrant.get("x") is not None or quadrant.get("y") is not None
     ]
     if ignored:
-        warnings.append(
-            "矩阵按 2×2 固定网格放置，已忽略象限显式坐标：" + ", ".join(ignored)
-        )
+        warnings.append("矩阵按 2×2 固定网格放置，已忽略象限显式坐标：" + ", ".join(ignored))
     return DiagramLayout(
         kind="matrix",
         strategy="quadrants",

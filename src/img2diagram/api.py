@@ -54,8 +54,10 @@ class _BodySizeLimitMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        limit = self.render_limit if scope["path"] == "/v1/diagrams/render" else (
-            self.convert_limit if scope["path"] == "/v1/diagrams/convert" else None
+        limit = (
+            self.render_limit
+            if scope["path"] == "/v1/diagrams/render"
+            else (self.convert_limit if scope["path"] == "/v1/diagrams/convert" else None)
         )
         if limit is None:
             await self.app(scope, receive, send)
@@ -116,9 +118,7 @@ def create_app(
     except ImportError as exc:  # pragma: no cover - depends on optional extra
         raise RuntimeError("HTTP API requires the optional dependency: pip install .[api]") from exc
 
-    engine = pipeline or DiagramPipeline(
-        PipelineConfig(), registry=DEFAULT_REGISTRY.child().freeze()
-    )
+    engine = pipeline or DiagramPipeline(PipelineConfig(), registry=DEFAULT_REGISTRY.child().freeze())
     expected_token = service_token or os.getenv("IMG2DIAGRAM_SERVICE_TOKEN")
     app = FastAPI(title="Image-to-Diagram Pipeline API", version=__version__)
     app.add_middleware(
@@ -136,9 +136,7 @@ def create_app(
             expected = f"Bearer {expected_token}"
             # compare_digest only accepts ASCII str; a header such as "Bearer é"
             # would raise TypeError and turn a 401 into a 500. Compare bytes.
-            matched = secrets.compare_digest(
-                supplied.encode("utf-8", "replace"), expected.encode("utf-8")
-            )
+            matched = secrets.compare_digest(supplied.encode("utf-8", "replace"), expected.encode("utf-8"))
             if not matched:
                 return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
         return await call_next(request)
@@ -153,9 +151,7 @@ def create_app(
         formats = payload.get("formats", ["canvas", "mermaid"])
         try:
             render_warnings: list[str] = []
-            artifacts = render_graph(
-                graph, formats, warnings=render_warnings, registry=engine.registry
-            )
+            artifacts = render_graph(graph, formats, warnings=render_warnings, registry=engine.registry)
             return {
                 "graph": graph,
                 "artifacts": artifacts,
@@ -201,12 +197,8 @@ def create_app(
                     path.write_bytes(content)
                     paths.append(path)
                 # 模型请求是同步阻塞调用；放进线程池，避免卡住事件循环
-                graph = await run_in_threadpool(
-                    partial(engine.extract, paths, title=title, kind=kind)
-                )
-                rendered = await run_in_threadpool(
-                    partial(engine.render, graph, formats=selected)
-                )
+                graph = await run_in_threadpool(partial(engine.extract, paths, title=title, kind=kind))
+                rendered = await run_in_threadpool(partial(engine.render, graph, formats=selected))
                 return {
                     "graph": graph,
                     "artifacts": rendered.artifacts,
@@ -217,9 +209,7 @@ def create_app(
         except ExtractionTimeout as exc:
             raise HTTPException(status_code=504, detail=str(exc)) from exc
         except ExtractionBusy as exc:
-            return JSONResponse(
-                status_code=503, content={"detail": str(exc)}, headers={"Retry-After": "5"}
-            )
+            return JSONResponse(status_code=503, content={"detail": str(exc)}, headers={"Retry-After": "5"})
         except ExtractionError as exc:
             # Upstream vision failure is a bad gateway, not a bad client request.
             raise HTTPException(status_code=502, detail=str(exc)) from exc

@@ -41,17 +41,16 @@ def test_fit_strict_keeps_explicit_height_and_warns():
 
 
 def test_wide_node_pushes_next_layer_farther():
-    narrow = layout(_graph([{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
-                           [{"from": "a", "to": "b"}]))
-    wide = layout(_graph([{"id": "a", "label": "A", "width": 600}, {"id": "b", "label": "B"}],
-                         [{"from": "a", "to": "b"}]))
+    narrow = layout(_graph([{"id": "a", "label": "A"}, {"id": "b", "label": "B"}], [{"from": "a", "to": "b"}]))
+    wide = layout(
+        _graph([{"id": "a", "label": "A", "width": 600}, {"id": "b", "label": "B"}], [{"from": "a", "to": "b"}])
+    )
     assert wide.boxes["b"].x - wide.boxes["a"].x > narrow.boxes["b"].x - narrow.boxes["a"].x
 
 
 def test_matrix_grows_with_many_items():
     quadrants = [
-        {"id": f"q{i}", "label": f"Q{i}", "position": pos,
-         "items": [f"条目{index}" for index in range(20)]}
+        {"id": f"q{i}", "label": f"Q{i}", "position": pos, "items": [f"条目{index}" for index in range(20)]}
         for i, pos in enumerate(("top-left", "top-right", "bottom-left", "bottom-right"))
     ]
     graph = {"schema_version": "1.0", "title": "m", "kind": "matrix", "quadrants": quadrants}
@@ -64,8 +63,7 @@ def test_matrix_grows_with_many_items():
 def _matrix_with_widths(widths):
     positions = ("top-left", "top-right", "bottom-left", "bottom-right")
     quadrants = [
-        {"id": f"q{index}", "label": f"Q{index}", "position": position,
-         "items": ["条目"], "width": width}
+        {"id": f"q{index}", "label": f"Q{index}", "position": position, "items": ["条目"], "width": width}
         for index, (position, width) in enumerate(zip(positions, widths, strict=True))
     ]
     return {"schema_version": "1.0", "title": "m", "kind": "matrix", "quadrants": quadrants}
@@ -128,8 +126,7 @@ def test_manual_overlap_is_warned():
 def test_dense_cycle_grids_sparse_cycle_layers():
     dense = _graph(
         [{"id": str(i), "label": str(i)} for i in range(3)],
-        [{"from": "0", "to": "1"}, {"from": "1", "to": "2"},
-         {"from": "2", "to": "0"}, {"from": "1", "to": "0"}],
+        [{"from": "0", "to": "1"}, {"from": "1", "to": "2"}, {"from": "2", "to": "0"}, {"from": "1", "to": "0"}],
     )
     assert layout(dense).strategy == "grid"
     sparse = _graph(
@@ -142,9 +139,11 @@ def test_dense_cycle_grids_sparse_cycle_layers():
 def test_undirected_cycle_detection_is_direction_independent():
     graph = _graph(
         [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}, {"id": "c", "label": "C"}],
-        [{"from": "a", "to": "b", "directed": False},
-         {"from": "b", "to": "c", "directed": False},
-         {"from": "a", "to": "c", "directed": False}],
+        [
+            {"from": "a", "to": "b", "directed": False},
+            {"from": "b", "to": "c", "directed": False},
+            {"from": "a", "to": "c", "directed": False},
+        ],
     )
     plan = layout(graph)
     assert plan.cycle
@@ -164,8 +163,7 @@ def test_single_undirected_edge_is_not_a_cycle():
 def _mindmap(branch_count, **node_extra):
     nodes = [{"id": "root", "label": "R", "parent": None}]
     nodes += [
-        {"id": f"b{index}", "label": f"分支{index}", "parent": "root", **node_extra}
-        for index in range(branch_count)
+        {"id": f"b{index}", "label": f"分支{index}", "parent": "root", **node_extra} for index in range(branch_count)
     ]
     return {"schema_version": "1.0", "title": "mm", "kind": "mindmap", "root": "root", "nodes": nodes}
 
