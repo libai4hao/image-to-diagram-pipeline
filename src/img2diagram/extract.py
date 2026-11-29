@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import math
 import mimetypes
 import os
@@ -24,6 +25,12 @@ except ModuleNotFoundError:  # 只做 canvas/mermaid 导出时不必安装 reque
     requests = None
 
 REQUESTS_AVAILABLE = requests is not None
+
+logger = logging.getLogger(__name__)
+
+# 重试至少要有一段可用预算才有意义：低于这个秒数就直接把首次的解析错误返回，
+# 而不是再发起一次注定超时的请求（用户看到的是"解析失败"，不是"超时"）。
+_MIN_RETRY_BUDGET = 2.0
 
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 
@@ -170,8 +177,10 @@ def _safe_endpoint(url: str) -> str:
 def _read_response_text(response: Any, *, deadline: float, endpoint: str) -> str:
     chunks: list[bytes] = []
     total = 0
-    iterator = response.iter_content(chunk_size=64 * 1024) if hasattr(response, "iter_content") else (
-        getattr(response, "content", getattr(response, "text", "")),
+    iterator = (
+        response.iter_content(chunk_size=64 * 1024)
+        if hasattr(response, "iter_content")
+        else (getattr(response, "content", getattr(response, "text", "")),)
     )
     if isinstance(iterator, (str, bytes)):
         iterator = (iterator,)
@@ -198,25 +207,40 @@ def _request_text(
 ) -> str:
     """POST once and return the assistant message text, with actionable errors."""
     endpoint = _safe_endpoint(url)
-    if time.monotonic() >= deadline:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
         raise ExtractTimeout(f"Vision endpoint timed out after {timeout:g}s: {endpoint}")
+    started = time.monotonic()
     response = None
     try:
         response = requests.post(
-            url, headers=headers, json=body, timeout=timeout, verify=verify_tls, stream=True
+            url,
+            headers=headers,
+            json=body,
+            timeout=min(timeout, remaining),
+            verify=verify_tls,
+            stream=True,
         )
         response.raise_for_status()
         streamed = hasattr(response, "iter_content")
         text = _read_response_text(response, deadline=deadline, endpoint=endpoint) if streamed else ""
+        logger.debug(
+            "upstream %s returned HTTP %s in %.2fs (%d chars)",
+            endpoint,
+            getattr(response, "status_code", "?"),
+            time.monotonic() - started,
+            len(text),
+        )
     except requests.Timeout as exc:
+        logger.warning("upstream %s timed out after %.1fs", endpoint, time.monotonic() - started)
         raise ExtractTimeout(f"Vision endpoint timed out after {timeout:g}s: {endpoint}") from exc
     except requests.HTTPError as exc:
         status = getattr(response, "status_code", "unknown")
+        logger.warning("upstream %s rejected the request with HTTP %s", endpoint, status)
         raise ExtractError(f"Vision endpoint rejected the request (HTTP {status}) at {endpoint}") from exc
     except requests.RequestException as exc:
-        raise ExtractError(
-            f"Vision endpoint is unreachable at {endpoint} ({type(exc).__name__})"
-        ) from exc
+        logger.warning("upstream %s unreachable: %s", endpoint, type(exc).__name__)
+        raise ExtractError(f"Vision endpoint is unreachable at {endpoint} ({type(exc).__name__})") from exc
     finally:
         if response is not None and hasattr(response, "close"):
             response.close()
@@ -236,13 +260,10 @@ def _decode_graph(text: str) -> dict[str, Any]:
     try:
         graph = json.loads(candidate)
     except json.JSONDecodeError as exc:
-        raise _InvalidGraphJSON(
-            f"Vision model did not return valid JSON: {_truncate(candidate)}"
-        ) from exc
+        raise _InvalidGraphJSON(f"Vision model did not return valid JSON: {_truncate(candidate)}") from exc
     if not isinstance(graph, dict):
         raise _InvalidGraphJSON(
-            f"Vision model returned {type(graph).__name__}, expected a JSON object: "
-            f"{_truncate(candidate)}"
+            f"Vision model returned {type(graph).__name__}, expected a JSON object: {_truncate(candidate)}"
         )
     return graph
 
@@ -288,7 +309,7 @@ def extract_graph(
                 "position": "top-left | top-right | bottom-left | bottom-right",
                 "color": "heading text color as hex",
                 "fill": "optional pale background color as hex",
-                "items": ["exact visible list item text, without inferred corrections"]
+                "items": ["exact visible list item text, without inferred corrections"],
             }
         ],
         "root": "root node id (mindmap only)",
@@ -307,9 +328,7 @@ def extract_graph(
                 "height": "optional approximate node height in pixels",
             }
         ],
-        "edges": [
-            {"from": "source node id", "to": "target node id", "label": "optional edge label"}
-        ],
+        "edges": [{"from": "source node id", "to": "target node id", "label": "optional edge label"}],
         "uncertain": ["text or relationship that cannot be read confidently"],
     }
     instruction = (
@@ -342,8 +361,7 @@ def extract_graph(
 
     if requests is None:
         raise RuntimeError(
-            "Vision extraction requires the 'requests' package: "
-            "pip install 'image-to-diagram-pipeline[extract]'"
+            "Vision extraction requires the 'requests' package: pip install 'image-to-diagram-pipeline[extract]'"
         )
 
     api_key = api_key or os.getenv("OPENAI_API_KEY")
@@ -351,9 +369,7 @@ def extract_graph(
         # A silent "ollama" placeholder against the hosted OpenAI API only
         # produces a confusing 401 further down, so fail with the real cause.
         if "api.openai.com" in base_url:
-            raise ExtractError(
-                "Set OPENAI_API_KEY (or pass api_key=...) when calling api.openai.com"
-            )
+            raise ExtractError("Set OPENAI_API_KEY (or pass api_key=...) when calling api.openai.com")
         api_key = "ollama"
 
     url = f"{base_url}/chat/completions"
@@ -373,23 +389,51 @@ def extract_graph(
         }
 
     if not _UPSTREAM_SEM.acquire(timeout=_QUEUE_TIMEOUT):
-        raise ExtractBusy(
-            f"Upstream concurrency limit ({_MAX_CONCURRENCY}) reached; retry shortly"
-        )
+        raise ExtractBusy(f"Upstream concurrency limit ({_MAX_CONCURRENCY}) reached; retry shortly")
+    started = time.monotonic()
+    deadline = started + timeout
+    logger.info(
+        "extracting %d image(s) via %s (model=%s, timeout=%gs, %d px)",
+        len(paths),
+        _safe_endpoint(url),
+        model,
+        timeout,
+        total_pixels,
+    )
     try:
-        deadline = time.monotonic() + timeout
         text = _request_text(
-            url, headers, body(retry=False), timeout=timeout,
-            verify_tls=verify_tls, deadline=deadline,
+            url,
+            headers,
+            body(retry=False),
+            timeout=timeout,
+            verify_tls=verify_tls,
+            deadline=deadline,
         )
         try:
             graph = _decode_graph(text)
-        except _InvalidGraphJSON:
+        except _InvalidGraphJSON as exc:
             # Some endpoints still ignore response_format and wrap JSON in fences or
-            # prose. One stricter retry is cheaper than failing an already-paid call.
+            # prose. One stricter retry is cheaper than failing an already-paid call —
+            # but only if there is enough budget left to actually finish it.
+            remaining = deadline - time.monotonic()
+            if remaining < _MIN_RETRY_BUDGET:
+                logger.warning(
+                    "parse retry skipped: %.1fs used of the %gs budget (%.1fs left)",
+                    time.monotonic() - started,
+                    timeout,
+                    max(remaining, 0.0),
+                )
+                raise ExtractError(
+                    f"{exc} (retry skipped: only {max(remaining, 0.0):.1f}s of the {timeout:g}s budget left)"
+                ) from exc
+            logger.info("retrying once with a stricter system prompt (%.1fs left)", remaining)
             text = _request_text(
-                url, headers, body(retry=True), timeout=timeout,
-                verify_tls=verify_tls, deadline=deadline,
+                url,
+                headers,
+                body(retry=True),
+                timeout=min(timeout, remaining),
+                verify_tls=verify_tls,
+                deadline=deadline,
             )
             try:
                 graph = _decode_graph(text)
@@ -397,6 +441,12 @@ def extract_graph(
                 raise ExtractError(f"{exc} (retried once)") from exc
     finally:
         _UPSTREAM_SEM.release()
+
+    logger.info(
+        "extraction finished in %.1fs (kind=%s)",
+        time.monotonic() - started,
+        graph.get("kind", "unknown"),
+    )
 
     if kind != "auto" and graph.get("kind") != kind:
         raise ExtractError(

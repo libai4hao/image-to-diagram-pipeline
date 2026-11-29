@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from .batch import run_manifest
+from .fsutil import write_text_atomic
 from .merge import merge_pair
 from .pipeline import (
     DiagramPipeline,
@@ -63,10 +64,16 @@ def _config_from_args(args: argparse.Namespace) -> tuple[PipelineConfig, dict[st
         "verify_tls": False if args.no_verify_tls else None,
     }
     config, provenance = PipelineConfig.from_sources(cli=cli, file=file_data)
-    return config, masked(provenance, {
-        "base_url": config.base_url, "api_key": config.api_key, "model": config.model,
-        "timeout": config.timeout, "verify_tls": config.verify_tls,
-    })
+    return config, masked(
+        provenance,
+        {
+            "base_url": config.base_url,
+            "api_key": config.api_key,
+            "model": config.model,
+            "timeout": config.timeout,
+            "verify_tls": config.verify_tls,
+        },
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -84,11 +91,14 @@ def build_parser() -> argparse.ArgumentParser:
     align.add_argument("--offset", type=_parse_offset, help="B's top-left relative to A, as X,Y")
     align.add_argument("--auto", action="store_true", help="Estimate translation using optional OpenCV")
     merge.add_argument(
-        "--prefer-second-from-y", type=int, default=None,
+        "--prefer-second-from-y",
+        type=int,
+        default=None,
         help="Replace the overlap with image B from this source-image y downward",
     )
     merge.add_argument(
-        "--clear-uncovered", action="store_true",
+        "--clear-uncovered",
+        action="store_true",
         help="Clear the uncovered strip below the patch start (use only if it contains no diagram content)",
     )
     merge.add_argument("--crop-bottom", type=int, default=0, help="Crop blank rows from the bottom after stitching")
@@ -103,9 +113,10 @@ def build_parser() -> argparse.ArgumentParser:
     render = sub.add_parser("render", help="Render an edited graph.json")
     render.add_argument("graph", type=Path)
     render.add_argument(
-        "--format", default="both",
+        "--format",
+        default="both",
         help="Output format name, or a comma-joined list / 'both' (built-in: canvas, mermaid; "
-             "custom renderers registered in-process are also accepted)",
+        "custom renderers registered in-process are also accepted)",
     )
     render.add_argument("--output-dir", type=Path, default=Path("output"))
 
@@ -113,11 +124,14 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("manifest", type=Path)
     batch.add_argument("--continue-on-error", action="store_true")
     batch.add_argument(
-        "--root", type=Path, default=None,
+        "--root",
+        type=Path,
+        default=None,
         help="Trusted root for manifest paths (default: manifest directory)",
     )
-    batch.add_argument("--report", type=Path, default=None,
-                       help="Write a JSON result report (default: beside manifest)")
+    batch.add_argument(
+        "--report", type=Path, default=None, help="Write a JSON result report (default: beside manifest)"
+    )
 
     serve = sub.add_parser("serve", help="Start the optional HTTP API")
     serve.add_argument("--host", default="127.0.0.1")
@@ -130,14 +144,20 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--title", default=None)
     run.add_argument("--kind", choices=["auto", "mindmap", "process", "graph", "matrix"], default="auto")
     run.add_argument(
-        "--format", default="both",
+        "--format",
+        default="both",
         help="Output format name, or a comma-joined list / 'both' (built-in: canvas, mermaid)",
     )
     align = run.add_mutually_exclusive_group()
-    align.add_argument("--offset", type=_parse_offset, default=None,
-                       help="For two overlapping images, place image 2 at X,Y relative to image 1")
-    align.add_argument("--auto-stitch", action="store_true",
-                       help="Try to align exactly two images using optional OpenCV")
+    align.add_argument(
+        "--offset",
+        type=_parse_offset,
+        default=None,
+        help="For two overlapping images, place image 2 at X,Y relative to image 1",
+    )
+    align.add_argument(
+        "--auto-stitch", action="store_true", help="Try to align exactly two images using optional OpenCV"
+    )
     run.add_argument("--prefer-second-from-y", type=int, default=None)
     run.add_argument("--clear-uncovered", action="store_true")
     run.add_argument("--crop-bottom", type=int, default=0)
@@ -154,7 +174,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "merge":
             offset = None if args.auto else args.offset
             dx, dy = merge_pair(
-                args.image_a, args.image_b, args.output,
+                args.image_a,
+                args.image_b,
+                args.output,
                 offset=offset,
                 prefer_second_from_y=args.prefer_second_from_y,
                 clear_uncovered=args.clear_uncovered,
@@ -169,9 +191,7 @@ def main(argv: list[str] | None = None) -> int:
                 for field, line in sources.items():
                     print(f"{field}: {line}")
                 return 0
-            graph = DiagramPipeline(config).extract(
-                args.images, title=args.title, kind=args.kind
-            )
+            graph = DiagramPipeline(config).extract(args.images, title=args.title, kind=args.kind)
             graph_path = save_graph(graph, args.output)
             print(f"Graph JSON: {graph_path}")
             _report_warnings(graph)
@@ -179,9 +199,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "render":
             graph = load_graph(args.graph)
-            result = DiagramPipeline().render(
-                graph, formats=args.format, output_dir=args.output_dir
-            )
+            result = DiagramPipeline().render(graph, formats=args.format, output_dir=args.output_dir)
             _print_warnings(result.warnings)
             for path in result.output_paths.values():
                 print(path)
@@ -194,8 +212,7 @@ def main(argv: list[str] | None = None) -> int:
                 allowed_root=args.root or args.manifest.resolve().parent,
             )
             report_path = args.report or (args.manifest.parent / "batch-report.json")
-            report_path.parent.mkdir(parents=True, exist_ok=True)
-            report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            write_text_atomic(report_path, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
             print(json.dumps({k: report[k] for k in ("total", "succeeded", "failed", "skipped")}, ensure_ascii=False))
             print(f"Batch report: {report_path}")
             return 0 if report["failed"] == 0 else 2

@@ -71,16 +71,16 @@ def test_mermaid_ids_do_not_collide_for_sanitised_names():
 
 # ------------------------------------------------------------ Canvas edge tips
 def test_canvas_undirected_edge_has_no_arrowhead():
-    graph = _graph([{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
-                   [{"from": "a", "to": "b", "directed": False}])
+    graph = _graph(
+        [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}], [{"from": "a", "to": "b", "directed": False}]
+    )
     validate_graph(graph)
     edge = render_canvas(graph)["edges"][0]
     assert edge["toEnd"] == "none"
 
 
 def test_canvas_directed_edge_is_explicitly_arrowed():
-    graph = _graph([{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
-                   [{"from": "a", "to": "b"}])
+    graph = _graph([{"id": "a", "label": "A"}, {"id": "b", "label": "B"}], [{"from": "a", "to": "b"}])
     validate_graph(graph)
     assert render_canvas(graph)["edges"][0]["toEnd"] == "arrow"
 
@@ -149,10 +149,7 @@ def test_explicit_coordinates_win_over_grid_fallback():
     )
     validate_graph(graph)
     canvas = render_canvas(graph)
-    positions = {
-        node["text"].splitlines()[0].lstrip("# ").strip(): (node["x"], node["y"])
-        for node in canvas["nodes"]
-    }
+    positions = {node["text"].splitlines()[0].lstrip("# ").strip(): (node["x"], node["y"]) for node in canvas["nodes"]}
     assert positions["A"] == (100, 100)
     assert positions["B"] == (2000, 100)
 
@@ -231,12 +228,14 @@ def test_schema_accepts_canvas_colour_as_int_or_digit_string():
 # ------------------------------------------------------------------- escaping
 def test_matrix_renderer_escapes_html_in_labels_and_items():
     quadrants = [
-        {"id": f"q{index}", "label": '<img src=x onerror=alert(1)>',
-         "position": position, "color": "#1683D8",
-         "items": ["</strong><script>alert(1)</script>"]}
-        for index, position in enumerate(
-            ("top-left", "top-right", "bottom-left", "bottom-right"), 1
-        )
+        {
+            "id": f"q{index}",
+            "label": "<img src=x onerror=alert(1)>",
+            "position": position,
+            "color": "#1683D8",
+            "items": ["</strong><script>alert(1)</script>"],
+        }
+        for index, position in enumerate(("top-left", "top-right", "bottom-left", "bottom-right"), 1)
     ]
     graph = {"schema_version": "1.0", "title": "esc", "kind": "matrix", "quadrants": quadrants}
     validate_graph(graph)
@@ -249,8 +248,7 @@ def test_matrix_renderer_escapes_html_in_labels_and_items():
 
 def test_canvas_escapes_markdown_links_and_images():
     graph = _graph(
-        [{"id": "a", "label": "![alt](https://example.test/pixel.png)",
-          "description": "[click](javascript:alert(1))"}],
+        [{"id": "a", "label": "![alt](https://example.test/pixel.png)", "description": "[click](javascript:alert(1))"}],
         [],
     )
     text = render_canvas(graph)["nodes"][0]["text"]
@@ -262,11 +260,8 @@ def test_canvas_escapes_markdown_links_and_images():
 
 def test_canvas_matrix_items_escape_markdown_links():
     quadrants = [
-        {"id": f"q{index}", "label": "Q", "position": position,
-         "items": ["![x](https://example.test/x.png)"]}
-        for index, position in enumerate(
-            ("top-left", "top-right", "bottom-left", "bottom-right"), 1
-        )
+        {"id": f"q{index}", "label": "Q", "position": position, "items": ["![x](https://example.test/x.png)"]}
+        for index, position in enumerate(("top-left", "top-right", "bottom-left", "bottom-right"), 1)
     ]
     graph = {"schema_version": "1.0", "title": "esc", "kind": "matrix", "quadrants": quadrants}
     text = render_canvas(graph)["nodes"][0]["text"]
@@ -276,7 +271,10 @@ def test_canvas_matrix_items_escape_markdown_links():
 
 def test_mindmap_tree_edge_ids_are_unique_for_colon_containing_ids():
     graph = {
-        "schema_version": "1.0", "title": "ids", "kind": "mindmap", "root": "root",
+        "schema_version": "1.0",
+        "title": "ids",
+        "kind": "mindmap",
+        "root": "root",
         "nodes": [
             {"id": "root", "label": "Root"},
             {"id": "a:b", "label": "AB", "parent": "root"},
@@ -292,11 +290,8 @@ def test_mindmap_tree_edge_ids_are_unique_for_colon_containing_ids():
 
 def test_matrix_renderer_rejects_injected_colour():
     quadrants = [
-        {"id": f"q{index}", "label": "Q", "position": position, "color": "#1683D8",
-         "items": ["item"]}
-        for index, position in enumerate(
-            ("top-left", "top-right", "bottom-left", "bottom-right"), 1
-        )
+        {"id": f"q{index}", "label": "Q", "position": position, "color": "#1683D8", "items": ["item"]}
+        for index, position in enumerate(("top-left", "top-right", "bottom-left", "bottom-right"), 1)
     ]
     quadrants[0]["color"] = "red;} body{background:url(x)"
     graph = {"schema_version": "1.0", "title": "esc", "kind": "matrix", "quadrants": quadrants}
@@ -358,8 +353,9 @@ def test_uncertain_entries_become_pipeline_warnings():
 
 
 def test_undirected_edges_are_reported_as_warnings():
-    graph = _graph([{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
-                   [{"from": "a", "to": "b", "directed": False}])
+    graph = _graph(
+        [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}], [{"from": "a", "to": "b", "directed": False}]
+    )
     assert any("无向边" in item for item in collect_warnings(graph))
 
 
@@ -379,22 +375,34 @@ def test_cli_run_forwards_all_merge_tuning_flags(tmp_path, monkeypatch):
 
     def fake_run(self, images, **kwargs):
         calls.append((images, kwargs))
-        return SimpleNamespace(
-            merged_image=None, graph_path=None, graph={}, output_paths={}, warnings=[]
-        )
+        return SimpleNamespace(merged_image=None, graph_path=None, graph={}, output_paths={}, warnings=[])
 
     monkeypatch.setattr(DiagramPipeline, "run", fake_run)
     output = tmp_path / "out"
-    code = main([
-        "run", "a.png", "b.png", "--offset", "12,34", "--no-cache",
-        "--prefer-second-from-y", "56", "--clear-uncovered", "--crop-bottom", "7",
-        "--output-dir", str(output),
-    ])
+    code = main(
+        [
+            "run",
+            "a.png",
+            "b.png",
+            "--offset",
+            "12,34",
+            "--no-cache",
+            "--prefer-second-from-y",
+            "56",
+            "--clear-uncovered",
+            "--crop-bottom",
+            "7",
+            "--output-dir",
+            str(output),
+        ]
+    )
 
     assert code == 0
     assert calls[0][1]["merge"] == {
-        "offset": (12, 34), "prefer_second_from_y": 56,
-        "clear_uncovered": True, "crop_bottom": 7,
+        "offset": (12, 34),
+        "prefer_second_from_y": 56,
+        "clear_uncovered": True,
+        "crop_bottom": 7,
     }
 
 
@@ -403,9 +411,19 @@ def test_cli_run_rejects_merge_tuning_without_alignment(monkeypatch):
         raise AssertionError("pipeline must not run for invalid merge options")
 
     monkeypatch.setattr(DiagramPipeline, "run", fail)
-    assert main([
-        "run", "a.png", "b.png", "--crop-bottom", "10", "--no-cache",
-    ]) == 2
+    assert (
+        main(
+            [
+                "run",
+                "a.png",
+                "b.png",
+                "--crop-bottom",
+                "10",
+                "--no-cache",
+            ]
+        )
+        == 2
+    )
 
 
 def test_cli_run_rejects_clear_uncovered_without_patch_start(monkeypatch):
@@ -413,16 +431,25 @@ def test_cli_run_rejects_clear_uncovered_without_patch_start(monkeypatch):
         raise AssertionError("pipeline must not run for invalid merge options")
 
     monkeypatch.setattr(DiagramPipeline, "run", fail)
-    assert main([
-        "run", "a.png", "b.png", "--offset", "1,2", "--clear-uncovered", "--no-cache",
-    ]) == 2
+    assert (
+        main(
+            [
+                "run",
+                "a.png",
+                "b.png",
+                "--offset",
+                "1,2",
+                "--clear-uncovered",
+                "--no-cache",
+            ]
+        )
+        == 2
+    )
 
 
 def test_cli_rejects_offset_together_with_auto_stitch():
     with pytest.raises(SystemExit):
-        build_parser().parse_args(
-            ["run", "a.png", "b.png", "--offset", "1,2", "--auto-stitch"]
-        )
+        build_parser().parse_args(["run", "a.png", "b.png", "--offset", "1,2", "--auto-stitch"])
 
 
 def test_registry_rejects_duplicate_extension():
@@ -489,7 +516,7 @@ def test_unhashable_schema_fields_raise_validation_errors():
 
 
 def test_out_of_range_integer_coordinates_are_rejected():
-    huge = 10 ** 1000
+    huge = 10**1000
     graph = _graph([{"id": "a", "label": "A", "x": huge, "y": 0}], [])
     with pytest.raises(GraphValidationError, match="finite"):
         validate_graph(graph)
@@ -504,12 +531,12 @@ def test_fractional_positive_dimensions_never_become_zero_boxes():
 
 def test_matrix_quadrant_dimensions_are_validated():
     graph = {
-        "schema_version": "1.0", "title": "m", "kind": "matrix",
+        "schema_version": "1.0",
+        "title": "m",
+        "kind": "matrix",
         "quadrants": [
             {"id": f"q{index}", "label": "Q", "position": position, "items": []}
-            for index, position in enumerate(
-                ("top-left", "top-right", "bottom-left", "bottom-right"), 1
-            )
+            for index, position in enumerate(("top-left", "top-right", "bottom-left", "bottom-right"), 1)
         ],
     }
     graph["quadrants"][0]["width"] = -1
@@ -593,8 +620,9 @@ def test_batch_rejects_duplicate_job_ids(tmp_path):
 
     manifest = tmp_path / "manifest.json"
     manifest.write_text(
-        json.dumps({"manifest_version": 1, "jobs": [{"id": "dup", "graph": "a.json"},
-                                                   {"id": "dup", "graph": "b.json"}]}),
+        json.dumps(
+            {"manifest_version": 1, "jobs": [{"id": "dup", "graph": "a.json"}, {"id": "dup", "graph": "b.json"}]}
+        ),
         encoding="utf-8",
     )
     with pytest.raises(BatchError, match="Duplicate job id"):
@@ -676,7 +704,10 @@ def test_extractor_strips_markdown_fence_without_a_second_call(tmp_path, monkeyp
 
     monkeypatch.setattr("img2diagram.extract.requests.post", fake_post)
     result = extract_graph(
-        [_png(tmp_path)], kind="process", api_key="local", base_url="http://localhost:11434/v1",
+        [_png(tmp_path)],
+        kind="process",
+        api_key="local",
+        base_url="http://localhost:11434/v1",
         model="vision-test",
     )
     assert result["kind"] == "process"
@@ -696,7 +727,10 @@ def test_extractor_retries_once_with_stricter_instructions(tmp_path, monkeypatch
 
     monkeypatch.setattr("img2diagram.extract.requests.post", fake_post)
     result = extract_graph(
-        [_png(tmp_path)], kind="auto", api_key="local", base_url="http://localhost:11434/v1",
+        [_png(tmp_path)],
+        kind="auto",
+        api_key="local",
+        base_url="http://localhost:11434/v1",
         model="vision-test",
     )
     assert result["kind"] == "process"
@@ -719,7 +753,9 @@ def test_extractor_redacts_upstream_error_body_and_credentials(tmp_path, monkeyp
     monkeypatch.setattr("img2diagram.extract.requests.post", lambda *a, **k: ErrorResponse())
     with pytest.raises(ExtractError) as excinfo:
         extract_graph(
-            [_png(tmp_path)], api_key="bad", base_url="http://user:password@localhost:11434/v1",
+            [_png(tmp_path)],
+            api_key="bad",
+            base_url="http://user:password@localhost:11434/v1",
             model="vision-test",
         )
     message = str(excinfo.value)
@@ -753,6 +789,88 @@ def test_py_typed_marker_is_shipped():
     assert marker.is_file()
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert 'img2diagram = ["py.typed", "schemas/*.json"]' in pyproject
+
+
+# ------------------------------------------------------------ atomic writes
+def test_write_text_atomic_keeps_previous_content_on_failure(tmp_path, monkeypatch):
+    from img2diagram import fsutil
+
+    target = tmp_path / "out" / "a.canvas"
+    target.parent.mkdir(parents=True)
+    target.write_text("old", encoding="utf-8")
+
+    def boom(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(fsutil.os, "replace", boom)
+    with pytest.raises(OSError, match="disk full"):
+        fsutil.write_text_atomic(target, "new")
+    assert target.read_text(encoding="utf-8") == "old"
+    # 临时文件不能残留，否则 Obsidian 目录里会多出隐藏文件
+    assert [path.name for path in target.parent.iterdir()] == ["a.canvas"]
+
+
+def test_write_text_atomic_creates_parent_directories(tmp_path):
+    from img2diagram.fsutil import write_text_atomic
+
+    target = tmp_path / "deep" / "nested" / "b.md"
+    write_text_atomic(target, "hello\n")
+    assert target.read_text(encoding="utf-8") == "hello\n"
+    assert [path.name for path in target.parent.iterdir()] == ["b.md"]
+
+
+def test_render_writes_artifacts_without_leftover_temp_files(tmp_path):
+    graph = load_graph(ROOT / "samples/spring-mvc/graph.json")
+    result = DiagramPipeline().render(graph, formats=("canvas", "mermaid"), output_dir=tmp_path / "o")
+    for path in result.output_paths.values():
+        assert Path(path).is_file()
+    assert sorted(path.suffix for path in (tmp_path / "o").iterdir()) == [".canvas", ".md"]
+
+
+def test_concurrent_writes_to_one_path_do_not_fail(tmp_path):
+    """Windows 上 os.replace 遇到目标被短暂占用会抛 WinError 5，需要退避重试。"""
+    import threading
+
+    from img2diagram.fsutil import write_text_atomic
+
+    target = tmp_path / "same.canvas"
+    errors = []
+
+    def writer(index):
+        try:
+            write_text_atomic(target, f"payload-{index}")
+        except OSError as exc:  # pragma: no cover - 失败即断言
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer, args=(index,)) for index in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    assert target.read_text(encoding="utf-8").startswith("payload-")
+    assert [path.name for path in tmp_path.iterdir()] == ["same.canvas"]
+
+
+# --------------------------------------------------- extract logging & retry
+def test_extract_skips_retry_when_budget_is_gone(tmp_path, monkeypatch):
+    from img2diagram import extract as extract_module
+
+    monkeypatch.setattr(extract_module, "_request_text", lambda *a, **k: "not json at all")
+    with pytest.raises(extract_module.ExtractError, match="retry skipped"):
+        extract_module.extract_graph([_png(tmp_path)], api_key="k", model="m", timeout=0.5)
+
+
+def test_extract_logs_request_and_result(tmp_path, monkeypatch, caplog):
+    import logging as logging_module
+
+    from img2diagram import extract as extract_module
+
+    monkeypatch.setattr(extract_module, "_request_text", lambda *a, **k: '{"kind": "process"}')
+    with caplog.at_level(logging_module.INFO, logger="img2diagram.extract"):
+        extract_module.extract_graph([_png(tmp_path)], api_key="k", model="m")
+    assert "extracting 1 image(s)" in caplog.text
+    assert "extraction finished" in caplog.text
 
 
 # ------------------------------------------------------- format list handling
@@ -793,13 +911,16 @@ def test_batch_rejects_ids_that_share_a_sanitised_output_directory(tmp_path):
     (tmp_path / "b.json").write_text(json.dumps(graph), encoding="utf-8")
     manifest = tmp_path / "manifest.json"
     manifest.write_text(
-        json.dumps({
-            "manifest_version": 1,
-            "jobs": [
-                {"id": "g/one", "graph": "a.json"},
-                {"id": "g-one", "graph": "b.json"},
-            ],
-        }, ensure_ascii=False),
+        json.dumps(
+            {
+                "manifest_version": 1,
+                "jobs": [
+                    {"id": "g/one", "graph": "a.json"},
+                    {"id": "g-one", "graph": "b.json"},
+                ],
+            },
+            ensure_ascii=False,
+        ),
         encoding="utf-8",
     )
     from img2diagram.batch import BatchError, run_manifest

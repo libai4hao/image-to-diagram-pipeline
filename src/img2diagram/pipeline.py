@@ -28,6 +28,7 @@ from .extract import (
     _preflight_image,
     extract_graph,
 )
+from .fsutil import write_text_atomic
 from .layout import DiagramLayout, LayoutOptions, layout
 from .layout.measure import TextMeasurer
 from .merge import merge_pair
@@ -117,9 +118,7 @@ class PipelineResult:
         return result
 
 
-def normalise_formats(
-    formats: str | Iterable[str], registry: RendererRegistry | None = None
-) -> tuple[str, ...]:
+def normalise_formats(formats: str | Iterable[str], registry: RendererRegistry | None = None) -> tuple[str, ...]:
     """Expand ``both``/comma-joined lists and reject unknown formats early.
 
     A comma-joined string is accepted because the CLI documents
@@ -141,8 +140,7 @@ def normalise_formats(
     invalid = sorted(set(normalised) - available)
     if invalid:
         raise InputError(
-            f"Unsupported output format(s): {', '.join(invalid)}. "
-            f"Available: {', '.join(sorted(available))}"
+            f"Unsupported output format(s): {', '.join(invalid)}. Available: {', '.join(sorted(available))}"
         )
     return normalised
 
@@ -157,9 +155,7 @@ def slugify(value: str) -> str:
 _slug = slugify
 
 
-def collect_warnings(
-    graph: Mapping[str, Any], *, plan: DiagramLayout | None = None
-) -> list[str]:
+def collect_warnings(graph: Mapping[str, Any], *, plan: DiagramLayout | None = None) -> list[str]:
     """Turn extraction uncertainties and layout compromises into user-visible warnings.
 
     Layout degradations (grid fallback, back edges, pinned coordinates, manual
@@ -200,13 +196,10 @@ def reconcile(
     """
     warnings: list[str] = []
     if kind != "auto" and graph.get("kind") != kind:
-        raise RenderingError(
-            f"Vision model returned kind {graph.get('kind')!r}, but {kind!r} was requested."
-        )
+        raise RenderingError(f"Vision model returned kind {graph.get('kind')!r}, but {kind!r} was requested.")
     if matrix_type and graph.get("matrix_type") != matrix_type:
         raise RenderingError(
-            f"Vision model returned matrix_type {graph.get('matrix_type')!r}, "
-            f"but {matrix_type!r} was requested."
+            f"Vision model returned matrix_type {graph.get('matrix_type')!r}, but {matrix_type!r} was requested."
         )
     if title:
         graph["title"] = title
@@ -254,10 +247,7 @@ def save_graph(graph: Mapping[str, Any], path: str | Path) -> Path:
         raise RenderingError(str(exc)) from exc
     destination = Path(path)
     try:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(
-            json.dumps(validated, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
+        write_text_atomic(destination, json.dumps(validated, ensure_ascii=False, indent=2) + "\n")
     except OSError as exc:
         raise RenderingError(f"Unable to write graph JSON '{destination}': {exc}") from exc
     return destination
@@ -323,13 +313,9 @@ def _check_plan_matches(plan: DiagramLayout, graph: Mapping[str, Any]) -> None:
     else:
         expected = {node["id"] for node in graph.get("nodes", [])}
     if plan.kind != graph.get("kind") or not set(plan.boxes) <= expected:
-        raise RenderingError(
-            "The supplied layout does not belong to this graph; recompute it with layout()"
-        )
+        raise RenderingError("The supplied layout does not belong to this graph; recompute it with layout()")
     if graph.get("kind") == "mindmap" and graph.get("root") not in plan.boxes:
-        raise RenderingError(
-            "The supplied layout does not belong to this graph; recompute it with layout()"
-        )
+        raise RenderingError("The supplied layout does not belong to this graph; recompute it with layout()")
 
 
 class DiagramPipeline:
@@ -421,8 +407,13 @@ class DiagramPipeline:
             if any(self.registry.get(name).wants_layout for name in selected):
                 plan = layout(validate_graph(dict(graph)), layout_options, measurer)
             artifacts = render_graph(
-                graph, selected, layout_options=layout_options, measurer=measurer,
-                warnings=render_warnings, registry=self.registry, plan=plan,
+                graph,
+                selected,
+                layout_options=layout_options,
+                measurer=measurer,
+                warnings=render_warnings,
+                registry=self.registry,
+                plan=plan,
             )
         except PipelineError:
             raise
@@ -432,12 +423,10 @@ class DiagramPipeline:
         if output_dir is not None:
             destination = Path(output_dir)
             try:
-                destination.mkdir(parents=True, exist_ok=True)
                 name = _slug(basename or str(graph.get("title", "diagram")))
                 for artifact_format, content in artifacts.items():
                     extension = self.registry.get(artifact_format).extension
-                    path = destination / f"{name}{extension}"
-                    path.write_text(content, encoding="utf-8")
+                    path = write_text_atomic(destination / f"{name}{extension}", content)
                     paths[artifact_format] = str(path.resolve())
             except OSError as exc:
                 raise RenderingError(f"Unable to write rendered artifacts to '{destination}': {exc}") from exc
@@ -506,14 +495,16 @@ class DiagramPipeline:
                 image_bytes = [path.read_bytes() for path in paths]
             except (OSError, ValueError) as exc:
                 raise InputError(str(exc)) from exc
-            base_url = (
-                self.config.base_url or os.getenv("OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL
-            ).rstrip("/")
+            base_url = (self.config.base_url or os.getenv("OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL).rstrip("/")
             model = self.config.model or os.getenv("OPENAI_MODEL")
             key = cache_key(
                 image_bytes,
-                kind=kind, title=title, model=model,
-                direction=direction, matrix_type=matrix_type, base_url=base_url,
+                kind=kind,
+                title=title,
+                model=model,
+                direction=direction,
+                matrix_type=matrix_type,
+                base_url=base_url,
                 prompt_hash=hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest(),
             )
             if not force_refresh:
@@ -526,8 +517,11 @@ class DiagramPipeline:
                         cache_hit = graph is not None
                         if graph is None:
                             graph, hints = self._extract_one(
-                                paths, title=title, kind=kind,
-                                direction=direction, matrix_type=matrix_type,
+                                paths,
+                                title=title,
+                                kind=kind,
+                                direction=direction,
+                                matrix_type=matrix_type,
                             )
                             self.cache.put(key, graph)
                             extract_warnings.extend(hints)
@@ -541,9 +535,7 @@ class DiagramPipeline:
                 self.cache.put(key, graph)
         if cache_hit:
             graph = copy.deepcopy(graph)
-            graph, hints = reconcile(
-                graph, title=title, kind=kind, direction=direction, matrix_type=matrix_type
-            )
+            graph, hints = reconcile(graph, title=title, kind=kind, direction=direction, matrix_type=matrix_type)
             extract_warnings.extend(hints)
         result = self.render(graph, formats=selected_formats, output_dir=output_root, basename=basename)
         result.warnings = extract_warnings + result.warnings
@@ -565,8 +557,12 @@ class DiagramPipeline:
     ) -> tuple[dict[str, Any], list[str]]:
         warnings: list[str] = []
         graph = self.extract(
-            paths, title=title, kind=kind, direction=direction,
-            matrix_type=matrix_type, warnings=warnings,
+            paths,
+            title=title,
+            kind=kind,
+            direction=direction,
+            matrix_type=matrix_type,
+            warnings=warnings,
         )
         return graph, warnings
 
@@ -591,6 +587,4 @@ def render_file(
     """Load a graph JSON file and render it through the public API."""
     selected = normalise_formats(formats)
     graph = load_graph(graph_path)
-    return DiagramPipeline().render(
-        graph, formats=selected, output_dir=output_dir, layout_options=layout_options
-    )
+    return DiagramPipeline().render(graph, formats=selected, output_dir=output_dir, layout_options=layout_options)

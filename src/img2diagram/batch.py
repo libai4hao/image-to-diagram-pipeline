@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from .fsutil import write_text_atomic
 from .pipeline import DiagramPipeline, load_graph
 
 _NAME_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -72,9 +73,7 @@ def run_manifest(
     job_dirs = [_safe_job_dir(job_id, index) for index, job_id in enumerate(declared)]
     collisions = sorted(item for item, count in Counter(job_dirs).items() if count > 1)
     if collisions:
-        raise BatchError(
-            f"Job ids map to the same output directory: {', '.join(collisions)}"
-        )
+        raise BatchError(f"Job ids map to the same output directory: {', '.join(collisions)}")
 
     engine = pipeline or DiagramPipeline()
     results: list[dict[str, Any]] = []
@@ -101,10 +100,7 @@ def run_manifest(
                     basename=job.get("basename"),
                 )
                 saved_graph = output_dir / "graph.json"
-                saved_graph.parent.mkdir(parents=True, exist_ok=True)
-                saved_graph.write_text(
-                    json.dumps(graph, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-                )
+                write_text_atomic(saved_graph, json.dumps(graph, ensure_ascii=False, indent=2) + "\n")
                 result.graph_path = str(saved_graph.resolve())
             elif "images" in job:
                 if not isinstance(job["images"], list) or not job["images"]:
@@ -125,16 +121,18 @@ def run_manifest(
             else:
                 raise BatchError("Job must define either graph or images")
             graph = result.graph
-            results.append({
-                "id": job_id,
-                "status": "success",
-                "title": graph.get("title"),
-                "kind": graph.get("kind"),
-                "output_paths": result.output_paths,
-                "graph_path": result.graph_path,
-                "merged_image": result.merged_image,
-                "warnings": result.warnings,
-            })
+            results.append(
+                {
+                    "id": job_id,
+                    "status": "success",
+                    "title": graph.get("title"),
+                    "kind": graph.get("kind"),
+                    "output_paths": result.output_paths,
+                    "graph_path": result.graph_path,
+                    "merged_image": result.merged_image,
+                    "warnings": result.warnings,
+                }
+            )
         except Exception as exc:  # noqa: BLE001 - 单个 job 失败要记进报告并继续跑下一个任务
             results.append({"id": job_id, "status": "error", "error": str(exc)})
             if not continue_on_error:

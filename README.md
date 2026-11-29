@@ -173,6 +173,7 @@ image-to-diagram-pipeline/
 │   ├── registry.py            # 自定义 Renderer 插件注册（实例化注册表）
 │   ├── config.py              # 配置优先级解析（TOML/JSON + 环境变量）
 │   ├── cache.py               # 内容寻址 graph 缓存（原子写入）
+│   ├── fsutil.py              # 原子文本写入（临时文件 + os.replace）
 │   ├── batch.py               # Manifest 批处理
 │   ├── api.py                 # 可选 FastAPI HTTP 适配器
 │   ├── render_canvas.py       # Obsidian Canvas 渲染
@@ -217,6 +218,7 @@ image-to-diagram-pipeline/
 ```powershell
 python -m pytest
 python -m ruff check .
+python -m ruff format --check .
 ```
 
 两条命令都会在 CI（`.github/workflows/ci.yml`）里跑：Linux 上跑 Python 3.10 与 3.13、Windows 上跑 3.13，执行测试与 lint；另有一个 job 构建 wheel 并校验 `py.typed` 与打包进 wheel 的 Graph JSON Schema。包内已带 `py.typed`（PEP 561），下游可直接获得类型信息。
@@ -287,6 +289,7 @@ CLI 的 Manifest 输入和输出路径默认限制在 Manifest 所在目录内�
 
 ```python
 from img2diagram import register_renderer, render_graph
+
 register_renderer("mywiki", lambda graph: f"# {graph['title']}\n", extension=".wiki.md")
 artifacts = render_graph(graph, ("mywiki", "canvas"))
 ```
