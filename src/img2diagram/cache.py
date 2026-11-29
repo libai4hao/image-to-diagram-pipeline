@@ -10,12 +10,28 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import tempfile
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Protocol
+
+# 每条缓存记录只有几十 KB，但键里含图片哈希、模型名与提示词哈希，一台机器跑久了
+# 会为每个「图 + 模型 + 提示词」组合各留一个文件且再也不会被读到。这两个上限就是
+# 给长期运行的开发机兜底的，设 0 表示不限制。
+DEFAULT_MAX_ENTRIES = 512
+DEFAULT_TTL_SECONDS = 30 * 24 * 60 * 60
+
+
+def _env_number(name: str, default: float) -> float:
+    try:
+        value = float(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+    return value if math.isfinite(value) and value >= 0 else default
 
 
 class Cache(Protocol):
@@ -61,11 +77,28 @@ def cache_key(
 
 
 class DirCache:
-    """Local directory store with atomic writes (temp file + rename)."""
+    """Local directory store with atomic writes, a TTL and a size bound.
 
-    def __init__(self, root: str | Path) -> None:
+    Pruning happens on the write path (and is skipped entirely when neither
+    limit is set), so a cache hit never pays for a directory scan.
+    """
+
+    def __init__(
+        self,
+        root: str | Path,
+        *,
+        max_entries: int | None = None,
+        ttl: float | None = None,
+    ) -> None:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        entries = (
+            _env_number("IMG2DIAGRAM_CACHE_MAX_ENTRIES", DEFAULT_MAX_ENTRIES) if max_entries is None else max_entries
+        )
+        seconds = _env_number("IMG2DIAGRAM_CACHE_TTL", DEFAULT_TTL_SECONDS) if ttl is None else ttl
+        # 0 表示该项不限制；负数按 0 处理，避免调用方传错值时把缓存清空。
+        self.max_entries = max(0, int(entries))
+        self.ttl = max(0.0, float(seconds))
 
     def _path(self, key: str) -> Path:
         return self.root / f"{key}.json"
@@ -74,6 +107,14 @@ class DirCache:
         path = self._path(key)
         if not path.is_file():
             return None
+        if self.ttl > 0:
+            try:
+                age = time.time() - path.stat().st_mtime
+            except OSError:
+                return None
+            if age > self.ttl:
+                _unlink(path)
+                return None
         try:
             return json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -88,10 +129,62 @@ class DirCache:
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
+        self.prune()
+
+    def prune(self) -> int:
+        """Drop expired entries, then the oldest until ``max_entries`` holds.
+
+        Returns the number of files removed. Only ``*.json`` under the cache
+        root is touched; in-flight ``.tmp`` files from concurrent writers stay.
+        """
+        if self.ttl <= 0 and self.max_entries <= 0:
+            return 0
+        now = time.time()
+        entries: list[tuple[float, Path]] = []
+        for path in self.root.glob("*.json"):
+            try:
+                entries.append((path.stat().st_mtime, path))
+            except OSError:
+                continue
+        removed = 0
+        if self.ttl > 0:
+            survivors: list[tuple[float, Path]] = []
+            for mtime, path in entries:
+                if now - mtime > self.ttl:
+                    removed += _unlink(path)
+                else:
+                    survivors.append((mtime, path))
+            entries = survivors
+        if self.max_entries > 0 and len(entries) > self.max_entries:
+            entries.sort(key=lambda item: item[0])
+            for _, path in entries[: len(entries) - self.max_entries]:
+                removed += _unlink(path)
+        return removed
+
+
+def _unlink(path: Path) -> int:
+    try:
+        path.unlink()
+    except OSError:
+        return 0
+    return 1
 
 
 def default_cache_root() -> Path:
-    return Path(os.getenv("IMG2DIAGRAM_CACHE_DIR", Path.home() / ".cache" / "img2diagram"))
+    """Per-user cache directory: ``%LOCALAPPDATA%`` on Windows, XDG elsewhere.
+
+    ``~/.cache`` is a POSIX convention; on Windows it lands in a dot-directory
+    that no cleanup tool or user looks at, so the documented location is the
+    local app data folder instead.
+    """
+    configured = os.getenv("IMG2DIAGRAM_CACHE_DIR")
+    if configured:
+        return Path(configured)
+    if os.name == "nt":
+        base = os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+        return Path(base) / "img2diagram" / "Cache"
+    xdg = os.getenv("XDG_CACHE_HOME")
+    return (Path(xdg) if xdg else Path.home() / ".cache") / "img2diagram"
 
 
 class _LockEntry:

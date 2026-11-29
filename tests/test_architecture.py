@@ -112,6 +112,61 @@ def test_cache_key_frames_images_and_includes_request_constraints():
     assert cache_key([b"img"], **common, base_url="http://localhost:11434/v1") != base
 
 
+def test_dir_cache_treats_expired_entries_as_misses(tmp_path):
+    """TTL 到期的条目按未命中处理，并顺手删掉，避免目录只增不减。"""
+    cache = DirCache(tmp_path, max_entries=0, ttl=60)
+    key = cache_key([b"img"], kind="graph", title=None, model="m", prompt_hash="p")
+    cache.put(key, {"kind": "graph"})
+    stored = tmp_path / f"{key}.json"
+    stale = stored.stat().st_mtime - 120
+    os.utime(stored, (stale, stale))
+    assert cache.get(key) is None
+    assert not stored.exists()
+
+
+def test_dir_cache_evicts_oldest_beyond_max_entries(tmp_path):
+    """容量上限：只淘汰最旧的缓存条目，目录里的其他文件不许碰。"""
+    cache = DirCache(tmp_path, max_entries=2, ttl=0)
+    keys = [
+        cache_key([f"img-{index}".encode()], kind="graph", title=None, model="m", prompt_hash="p") for index in range(3)
+    ]
+    unrelated = tmp_path / "notes.txt"
+    unrelated.write_text("not a cache entry", encoding="utf-8")
+    cache.put(keys[0], {"order": 0})
+    oldest = tmp_path / f"{keys[0]}.json"
+    old = oldest.stat().st_mtime - 30
+    os.utime(oldest, (old, old))
+    cache.put(keys[1], {"order": 1})
+    cache.put(keys[2], {"order": 2})
+    assert not oldest.exists()
+    assert (tmp_path / f"{keys[2]}.json").exists()
+    assert unrelated.read_text(encoding="utf-8") == "not a cache entry"
+
+
+def test_dir_cache_without_limits_never_prunes(tmp_path):
+    cache = DirCache(tmp_path, max_entries=0, ttl=0)
+    for index in range(3):
+        cache.put(cache_key([bytes([index])], kind="graph", title=None, model="m", prompt_hash="p"), {"i": index})
+    assert len(list(tmp_path.glob("*.json"))) == 3
+
+
+def test_default_cache_root_honours_explicit_directory(tmp_path, monkeypatch):
+    from img2diagram.cache import default_cache_root
+
+    monkeypatch.setenv("IMG2DIAGRAM_CACHE_DIR", str(tmp_path / "custom"))
+    assert default_cache_root() == tmp_path / "custom"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="%LOCALAPPDATA% 是 Windows 约定")
+def test_default_cache_root_uses_local_appdata_on_windows(tmp_path, monkeypatch):
+    """~/.cache 是 POSIX 惯例；Windows 上应落在本地应用数据目录，而不是主目录点文件。"""
+    from img2diagram.cache import default_cache_root
+
+    monkeypatch.delenv("IMG2DIAGRAM_CACHE_DIR", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert default_cache_root() == tmp_path / "img2diagram" / "Cache"
+
+
 def test_pipeline_cache_separates_direction_constraints(tmp_path, monkeypatch):
     image = _png(tmp_path / "in.png")
     cache = DirCache(tmp_path / "cache")

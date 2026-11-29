@@ -138,7 +138,7 @@ config, provenance = PipelineConfig.from_sources(
 
 配置文件支持 TOML（Python 3.10 需 `tomli`，已作条件依赖）或 JSON；文件中不存明文密钥，只用 `api_key_env` 指向环境变量名。CLI 提供 `--config / --base-url / --model / --timeout / --no-verify-tls / --show-config`，`--show-config` 打印各项取值来源（密钥脱敏）。
 
-缓存只存通过校验的 graph JSON，键为 sha256(带长度边界的图片字节 + 规范化参数)，参数包含系统提示词哈希、`kind`、`title`、`direction`、`matrix_type` 以及实际生效的端点和模型，因此升级提示词或更换请求约束不会命中旧结果；渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 `~/.cache/img2diagram`，可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。同一进程内，同键并发请求会被 single-flight 合并成一次上游调用，其余请求等锁后直接读缓存；锁表只淘汰空闲锁，不会移除仍在使用的锁。
+缓存只存通过校验的 graph JSON，键为 sha256(带长度边界的图片字节 + 规范化参数)，参数包含系统提示词哈希、`kind`、`title`、`direction`、`matrix_type` 以及实际生效的端点和模型，因此升级提示词或更换请求约束不会命中旧结果；渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 Windows 下为 `%LOCALAPPDATA%\img2diagram\Cache`、其他平台为 `$XDG_CACHE_HOME/img2diagram`（未设置时为 `~/.cache/img2diagram`），可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。长期运行的机器不会让缓存无限增长：写入时先删过期条目（`IMG2DIAGRAM_CACHE_TTL`，默认 30 天），再按最旧优先淘汰到 `IMG2DIAGRAM_CACHE_MAX_ENTRIES`（默认 512）以内，两项都设 0 表示不限制；清理只针对缓存根目录下的 `*.json`，读命中不走目录扫描。同一进程内，同键并发请求会被 single-flight 合并成一次上游调用，其余请求等锁后直接读缓存；锁表只淘汰空闲锁，不会移除仍在使用的锁。
 
 并发护栏：进程内信号量限制同时上游调用数（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2），排队上限由 `IMG2DIAGRAM_QUEUE_TIMEOUT`（默认 30s）控制，超时返回 503 + `Retry-After`；单次请求最多 4 张图、单文件不超过 50 MiB、总像素上限 40MP、长边超过 2048 先缩放再发送、上游 `max_tokens` 上限 8192、响应体不超过 4 MiB。所有重试共享同一个超时截止时间。
 
