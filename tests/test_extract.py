@@ -44,7 +44,8 @@ def test_extractor_sends_timeout_and_tls_options_and_parses_graph(tmp_path, monk
     )
     assert result["kind"] == "process"
     assert calls["url"] == "http://localhost:11434/v1/chat/completions"
-    assert calls["timeout"] == 77
+    # 单次请求的 timeout 会被收敛到「剩余预算」，与总预算只差几微秒
+    assert calls["timeout"] == pytest.approx(77)
     assert calls["verify"] is False
     assert calls["json"]["model"] == "vision-test"
 
