@@ -39,7 +39,7 @@
 
 - 第二张相对第一张的偏移：`X=52, Y=207`
 - 从第二张源图 `Y=593` 开始优先覆盖，避开第一张底部的视频字幕/控件
-- 识别后保留九个一级主题：QT、环境搭建、数据结构及算法、基础入门、Linux 网络编程、编程语言、Linux 系统编程、设计模式、Makefile
+- 识别后保留九个一级主题：QT、环境搭建、数据结构及算法、基础入门、Linux网络编程、编程语言、Linux系统编程、设计模式、Makefile
 
 `samples/spring-mvc/` 则保留 Spring MVC 线性执行流程，用来验证 `process` 图类型。`samples/swot-flat-management/` 是第三个样例，验证 `matrix` / `swot` 四象限布局，原始条目按用户图片转录。三个样例共用同一套 CLI 和渲染入口，各图类型使用各自的布局策略。
 
@@ -269,7 +269,7 @@ img2diagram batch .\examples\workflow-manifest.json --report .\build\diagram-rep
 
 ```python
 from img2diagram import register_renderer, render_graph
-register_renderer("mywiki", lambda graph: f"# {graph['title']}\\n", extension=".wiki.md")
+register_renderer("mywiki", lambda graph: f"# {graph['title']}\n", extension=".wiki.md")
 artifacts = render_graph(graph, ("mywiki", "canvas"))
 ```
 

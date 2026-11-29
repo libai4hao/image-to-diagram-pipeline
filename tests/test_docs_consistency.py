@@ -1,0 +1,178 @@
+"""文档与代码一致性门禁。
+
+每条断言对应文档中的一句可验证声明；文档或代码任一侧漂移，这里就会亮红灯。
+不校验历史版本说明（CHANGELOG 记录的是过去的事实）。
+"""
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+import img2diagram
+from img2diagram.batch import run_manifest
+from img2diagram.cli import build_parser, main
+from img2diagram.render_canvas import dumps_canvas
+from img2diagram.render_mermaid import render_mermaid
+from img2diagram.schema import validate_graph
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src" / "img2diagram"
+
+
+def _text(rel: str) -> str:
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def _slug(value: str) -> str:
+    slug = re.sub(r"[^\w\-]+", "-", value, flags=re.UNICODE).strip("-._").lower()
+    return slug or "diagram"
+
+
+def test_documents_do_not_reference_stale_versions():
+    stale = []
+    for rel in ("README.md", "GIT-QUICKSTART.md", "docs/API.md", "docs/INTEGRATION.md"):
+        for version in re.findall(r"v?0\.3\.\d", _text(rel)):
+            if version.lstrip("v") != img2diagram.__version__:
+                stale.append((rel, version))
+    assert stale == []
+
+
+def test_readme_project_structure_lists_existing_modules():
+    content = _text("README.md")
+    missing = [
+        name for name in re.findall(r"├── (\w+\.py)", content)
+        if not (SRC / name).is_file()
+    ]
+    assert missing == []
+    assert (SRC / "schemas" / "graph.schema.json").is_file()
+
+
+def test_readme_branch_list_matches_sample_graph():
+    content = _text("README.md")
+    line = next(line for line in content.splitlines() if line.startswith("- 识别后保留九个一级主题"))
+    labels = {item.strip().rstrip("。") for item in line.split("：", 1)[1].split("、")}
+    graph = json.loads((ROOT / "samples/linux-roadmap/graph.json").read_text(encoding="utf-8"))
+    actual = {node["label"] for node in graph["nodes"] if node.get("parent") == graph["root"]}
+    assert labels == actual
+
+
+def test_schema_document_examples_validate():
+    blocks = re.findall(r"```json\n(.*?)```", _text("docs/GRAPH-SCHEMA.md"), re.DOTALL)
+    assert blocks
+    for block in blocks:
+        validate_graph(json.loads(block))
+
+
+@pytest.mark.parametrize("template", sorted((ROOT / "templates").glob("*.json")), ids=lambda p: p.name)
+def test_templates_validate(template):
+    validate_graph(json.loads(template.read_text(encoding="utf-8")))
+
+
+def test_documented_extras_exist_in_pyproject():
+    content = _text("pyproject.toml")
+    extras = set(re.findall(r"\n(extract|auto-stitch|dev|api) = \[", content))
+    for mentioned in re.findall(r"\.\[([a-z,0-9\-]+)\]", _text("README.md")):
+        for extra in mentioned.split(","):
+            assert extra in extras, f"README 引用了不存在的 extra: {extra}"
+
+
+def test_documented_entrypoints_and_env_vars_exist_in_code():
+    blob = "".join(path.read_text(encoding="utf-8") for path in SRC.glob("*.py"))
+    for token in (
+        "/health",
+        "/v1/diagrams/render",
+        "/v1/diagrams/convert",
+        "IMG2DIAGRAM_SERVICE_TOKEN",
+        "OPENAI_BASE_URL",
+        "OPENAI_API_KEY",
+        "OPENAI_MODEL",
+        "manifest_version",
+        "toEnd",
+    ):
+        assert token in blob, f"文档提到但代码中不存在: {token}"
+
+
+def test_documented_python_snippets_do_not_escape_newlines_twice():
+    for rel in ("README.md", "docs/API.md"):
+        assert "\\\\n" not in _text(rel), f"{rel} 中的 Python 示例把换行写成了字面量 \\\\n"
+
+
+def test_workflow_document_lists_all_supported_kinds():
+    head = _text("docs/WORKFLOW.md").split("### B.")[0]
+    for kind in ("mindmap", "process", "graph", "matrix"):
+        assert kind in head
+
+
+def test_cli_defaults_match_documents():
+    parser = build_parser()
+    choices = parser._subparsers._group_actions[0].choices
+    render = {action.dest: action.default for action in choices["render"]._actions}
+    assert render["format"] == "both"
+    assert str(render["output_dir"]) == "output"
+    serve = {action.dest: action.default for action in choices["serve"]._actions}
+    assert (serve["host"], serve["port"]) == ("127.0.0.1", 8765)
+    run = {action.dest: action.default for action in choices["run"]._actions}
+    assert (run["format"], run["kind"]) == ("both", "auto")
+
+
+def test_batch_failure_exit_code_is_documented_two(tmp_path):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"manifest_version": 1, "jobs": [{"id": "broken", "graph": "missing.json"}]}),
+        encoding="utf-8",
+    )
+    report = tmp_path / "report.json"
+    assert main(["batch", str(manifest), "--report", str(report)]) == 2
+    assert json.loads(report.read_text(encoding="utf-8"))["failed"] == 1
+
+
+def test_committed_sample_artifacts_match_current_renderers():
+    mismatch = []
+    for sample in ("linux-roadmap", "spring-mvc", "swot-flat-management"):
+        graph = json.loads((ROOT / "samples" / sample / "graph.json").read_text(encoding="utf-8"))
+        expected = {
+            f"{_slug(graph['title'])}.canvas": dumps_canvas(graph),
+            f"{_slug(graph['title'])}.md": render_mermaid(graph),
+        }
+        for name, content in expected.items():
+            path = ROOT / "samples" / sample / "outputs" / name
+            if not path.is_file() or path.read_text(encoding="utf-8") != content:
+                mismatch.append(str(path.relative_to(ROOT)))
+    assert mismatch == []
+
+
+def test_pipeline_result_fields_are_all_documented():
+    content = _text("docs/API.md")
+    fields = [field.name for field in __import__("dataclasses").fields(img2diagram.PipelineResult)]
+    for name in fields:
+        assert name in content, f"PipelineResult.{name} 未在 API.md 中说明"
+
+
+def test_example_manifest_still_runs():
+    report = run_manifest(ROOT / "examples" / "workflow-manifest.json")
+    assert (report["total"], report["succeeded"], report["failed"]) == (3, 3, 0)
+
+
+def test_committed_merged_image_matches_documented_parameters(tmp_path):
+    """README 声明的 offset/prefer-second-from-y/clear-uncovered/crop-bottom 必须复现仓库内合并图。"""
+    from PIL import Image, ImageChops
+
+    from img2diagram.merge import merge_pair
+
+    merged = tmp_path / "merged.png"
+    offset = merge_pair(
+        ROOT / "samples/linux-roadmap/inputs/Linux学习路线1.PNG",
+        ROOT / "samples/linux-roadmap/inputs/Linux学习路线2.PNG",
+        merged,
+        offset=(52, 207),
+        prefer_second_from_y=593,
+        clear_uncovered=True,
+        crop_bottom=30,
+    )
+    assert offset == (52, 207)
+    committed = ROOT / "samples/linux-roadmap/outputs/Linux应用开发学习路线-合并图.png"
+    with Image.open(merged) as produced, Image.open(committed) as reference:
+        assert produced.size == reference.size
+        assert ImageChops.difference(produced.convert("RGB"), reference.convert("RGB")).getbbox() is None

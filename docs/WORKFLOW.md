@@ -5,7 +5,7 @@
 ### A. 单张清晰图
 
 1. 输入图片。
-2. 视觉模型识别图类型（`mindmap` / `process` / `graph`）。
+2. 视觉模型识别图类型（`mindmap` / `process` / `graph` / `matrix`）。矩阵图走 C 节流程。
 3. 输出 `graph.json`。
 4. 人工校对节点、拼写、层级和箭头。
 5. 按需导出 Canvas、Mermaid，必要时两者都导出。

@@ -93,7 +93,7 @@ if ($LASTEXITCODE -ne 0) { throw "Diagram rendering failed" }
 }
 ```
 
-如果任务包含 `merge`，要求提供两张图片以及 `offset` 等拼接参数：
+如果任务包含 `merge`，要求恰好两张图片；`offset` 可以省略，省略时用 OpenCV 自动对齐（需安装 `auto-stitch` 额外依赖），也可以显式给出：
 
 ```json
 "merge": { "offset": [52, 207], "prefer_second_from_y": 593, "clear_uncovered": true, "crop_bottom": 30 }
@@ -156,7 +156,7 @@ from img2diagram import register_renderer, render_graph
 
 def render_mywiki(graph: dict) -> str:
     # 将统一 graph 转换为你的 Wiki / CMS / 其他图表格式
-    return f"# {graph.get('title', 'Diagram')}\\n\\nKind: {graph['kind']}\\n"
+    return f"# {graph.get('title', 'Diagram')}\n\nKind: {graph['kind']}\n"
 
 register_renderer("mywiki", render_mywiki, extension=".wiki.md")
 artifacts = render_graph(graph, formats=("mywiki", "canvas"))

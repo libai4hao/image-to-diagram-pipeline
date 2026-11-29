@@ -15,7 +15,8 @@
 - **HTTP 并发**：`/v1/diagrams/convert` 的同步模型调用改走 `run_in_threadpool`，不阻塞事件循环。
 - **Renderer 扩展名冲突**：注册时检测已被占用的输出后缀（`.md`、`.canvas` 等），避免两个 renderer 覆盖同一文件。
 - **Schema 随包分发**：`schemas/graph.schema.json` 增加包内副本 `src/img2diagram/schemas/graph.schema.json`，通过 `package-data` 进入 wheel；测试断言两份内容一致，避免漂移。
-- **回归测试**：新增 `tests/test_correctness.py`（24 项）与 `tests/test_schema_contract.py`（6 项，含与 JSON Schema 的一致性比对），测试总数 25 → 55。
+- **回归测试**：新增 `tests/test_correctness.py`（24 项）、`tests/test_schema_contract.py`（6 项，含与 JSON Schema 的一致性比对）和 `tests/test_docs_consistency.py`（18 项，文档断言门禁），测试总数 25 → 73。
+- **文档与代码一致性**：README 的一级主题名与样例 `graph.json` 对齐（`Linux网络编程`、`Linux系统编程` 去掉多余空格）；README/API 的 Python 示例换行转义多写了一个反斜杠，会打印字面量 `\n`，已修正；API.md 更正 merge 的 `offset` 说明（可省略，省略时走 OpenCV 自动对齐）；WORKFLOW 的类型清单补上 `matrix`。
 - 版本文档统一：README、GIT-QUICKSTART、INTEGRATION、API 中残留的 `v0.3.0` / `v0.3.1` 引用更新为 `v0.3.2`。
 
 ## 0.3.1 - 依赖分层与元数据修正
