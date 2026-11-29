@@ -9,19 +9,27 @@
 
 ## 安装为其他 Python 项目的依赖
 
-从发布版本安装：
+只在已有 `graph.json` 上做导出（Canvas / Mermaid / 自定义 renderer）时，核心包即可：
 
 ```powershell
-python -m pip install "image-to-diagram-pipeline[api]"
+python -m pip install "image-to-diagram-pipeline"
+```
+
+需要「图片 → graph.json」的视觉提取时再加 `extract` 额外依赖：
+
+```powershell
+python -m pip install "image-to-diagram-pipeline[extract]"
 ```
 
 从 Git 仓库安装（将组织和仓库地址替换为实际地址）：
 
 ```powershell
-python -m pip install "image-to-diagram-pipeline[api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.3.0"
+python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.3.1"
 ```
 
 也可以使用 Git submodule，将本仓库固定到某个 tag 或 commit，再执行 `pip install -e ./vendor/image-to-diagram-pipeline`。
+
+未安装 `extract` 时，包仍可导入并完成渲染；调用提取会抛出提示安装项的 `ExtractionError`，不会静默降级。
 
 ## Python：直接在现有流程里调用
 

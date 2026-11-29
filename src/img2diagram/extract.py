@@ -9,8 +9,14 @@ import os
 from pathlib import Path
 from typing import Any, Iterable
 
-import requests
 from PIL import Image, UnidentifiedImageError
+
+try:
+    import requests
+except ModuleNotFoundError:  # 只做 canvas/mermaid 导出时不必安装 requests
+    requests = None
+
+REQUESTS_AVAILABLE = requests is not None
 
 
 SYSTEM_PROMPT = """You convert diagrams in images into faithful structured graphs.
@@ -126,6 +132,11 @@ def extract_graph(
     for path in paths:
         content.append({"type": "image_url", "image_url": {"url": _image_data_url(path)}})
 
+    if requests is None:
+        raise RuntimeError(
+            "Vision extraction requires the 'requests' package: "
+            "pip install 'image-to-diagram-pipeline[extract]'"
+        )
     response = requests.post(
         f"{base_url}/chat/completions",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},

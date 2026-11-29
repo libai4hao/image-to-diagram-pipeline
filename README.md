@@ -52,13 +52,13 @@ cd image-to-diagram-pipeline
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -e ".[auto-stitch,dev]"
+python -m pip install -e ".[extract,auto-stitch,dev]"
 
 # 需要跨语言 HTTP 服务时安装 API 额外依赖：
 python -m pip install -e ".[api]"
 ```
 
-只用手动偏移拼图，不需要 OpenCV 时可安装：
+依赖分成两层：`Pillow` 是必装（拼图、读图）；`requests` 属于 `extract` 额外依赖，只有「图片 → graph.json」这一步需要。只用 `graph.json` 导出 Canvas / Mermaid 的项目装 `pip install -e .` 即可，不必引入 HTTP 客户端：
 
 ```powershell
 python -m pip install -e .

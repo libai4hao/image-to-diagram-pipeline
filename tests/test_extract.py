@@ -62,3 +62,17 @@ def test_extractor_rejects_non_image_before_network_call(tmp_path, monkeypatch):
         assert "supported readable raster image" in str(exc)
     else:
         raise AssertionError("Expected invalid image error")
+
+
+def test_extractor_without_requests_dependency_gives_actionable_error(tmp_path, monkeypatch):
+    """纯渲染场景允许不装 requests；一旦真要提取，报错必须指到安装项。"""
+    image_path = tmp_path / "diagram.png"
+    Image.new("RGB", (16, 16), "white").save(image_path)
+    monkeypatch.setattr("img2diagram.extract.requests", None)
+    try:
+        extract_graph([image_path], model="vision-test")
+    except RuntimeError as exc:
+        message = str(exc)
+        assert "requests" in message and "image-to-diagram-pipeline[extract]" in message, message
+    else:
+        raise AssertionError("Expected actionable RuntimeError when requests is absent")
