@@ -314,7 +314,7 @@ def test_mime_type_follows_content_not_extension(tmp_path):
     source = next((ROOT / "samples").rglob("*.PNG"))
     disguised = tmp_path / "actually-png.jpg"
     shutil.copyfile(source, disguised)
-    url = _image_data_url(disguised)
+    url, _pixels = _image_data_url(disguised)
     assert url.startswith("data:image/png;base64,")
 
 

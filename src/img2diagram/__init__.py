@@ -26,7 +26,7 @@ from .registry import (
 )
 from .schema import GraphValidationError, validate_graph
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "Box",

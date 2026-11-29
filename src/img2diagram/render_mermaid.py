@@ -12,6 +12,22 @@ from .schema import child_map, safe_hex_color, validate_graph
 _MM_CONTROL = re.compile(r"[\r\n]+")
 _MM_STRUCTURAL = re.compile(r"[()\[\]{}|`]")
 _MM_SHAPE_CHARS = str.maketrans({"(": "（", ")": "）", "[": "［", "]": "］", "{": "｛", "}": "｝"})
+_DESC_LIMIT = 160
+
+
+def _fit_description(text: Any, where: str, warnings: list[str] | None) -> str:
+    """Inline a description into a flowchart/matrix label, truncating loudly.
+
+    Mermaid flowchart and matrix cards have no child-node slot, so a description
+    is appended after a line break; over-long text is truncated and reported
+    rather than silently dropped.
+    """
+    value = str(text)
+    if len(value) > _DESC_LIMIT:
+        if warnings is not None:
+            warnings.append(f"Mermaid {where} 的描述超过 {_DESC_LIMIT} 字，已截断")
+        value = value[:_DESC_LIMIT] + "…"
+    return _escape(value)
 
 
 def _escape(text: Any) -> str:
@@ -64,7 +80,7 @@ def _mermaid_ids(graph: dict[str, Any]) -> dict[str, str]:
     return mapping
 
 
-def render_mermaid(graph: dict[str, Any]) -> str:
+def render_mermaid(graph: dict[str, Any], *, warnings: list[str] | None = None) -> str:
     validate_graph(graph)
     title = graph.get("title", "Diagram")
     if graph["kind"] == "matrix":
@@ -87,7 +103,12 @@ def render_mermaid(graph: dict[str, Any]) -> str:
                 item_lines = []
                 for index, item in enumerate(quadrant["items"], 1):
                     label = item if isinstance(item, str) else item["label"]
-                    item_lines.append(f"{index}. {label}")
+                    line = f"{index}. {label}"
+                    if isinstance(item, dict) and item.get("description"):
+                        line += "<br/>" + _fit_description(
+                            item["description"], f"矩阵条目「{label}」", warnings
+                        )
+                    item_lines.append(line)
                 card_label = "<b>" + _escape(quadrant["label"]) + "</b>"
                 if item_lines:
                     card_label += "<br/>" + "<br/>".join(_escape(text) for text in item_lines)
@@ -114,6 +135,12 @@ def render_mermaid(graph: dict[str, Any]) -> str:
         def walk(parent_id: str, depth: int) -> None:
             for node in children[parent_id]:
                 lines.append("  " * (depth + 1) + _mindmap_label(node["label"]))
+                if node.get("description"):
+                    # mindmap supports child nodes: keep the description as a
+                    # readable leaf instead of silently dropping it.
+                    lines.append(
+                        "  " * (depth + 2) + _mindmap_label("备注：" + str(node["description"]))
+                    )
                 walk(node["id"], depth + 1)
 
         walk(root, 1)
@@ -129,6 +156,10 @@ def render_mermaid(graph: dict[str, Any]) -> str:
         node_id = node_ids[node["id"]]
         shape = node.get("shape", "rect")
         label = _escape(node["label"])
+        if node.get("description"):
+            label += "<br/>" + _fit_description(
+                node["description"], f"节点「{node['label']}」", warnings
+            )
         if shape == "round":
             lines.append(f'  {node_id}(("{label}"))')
         elif shape == "pill":

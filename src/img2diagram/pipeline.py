@@ -7,6 +7,7 @@ modules unless they are developing a custom renderer.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -14,11 +15,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .extract import ExtractTimeout, extract_graph
+from .extract import ExtractBusy, ExtractTimeout, extract_graph
 from .layout import LayoutOptions, layout
 from .layout.measure import TextMeasurer
 from .merge import merge_pair
-from .registry import get_renderer, list_renderers
+from .registry import DEFAULT_REGISTRY, RendererRegistry
 from .schema import validate_graph
 
 SUPPORTED_KINDS = frozenset({"auto", "mindmap", "process", "graph", "matrix"})
@@ -40,6 +41,10 @@ class ExtractionTimeout(ExtractionError):
     """Raised when the vision endpoint does not answer within the configured timeout."""
 
 
+class ExtractionBusy(ExtractionError):
+    """Raised when the per-process upstream concurrency limit is saturated."""
+
+
 class RenderingError(PipelineError):
     """Raised when graph validation or rendering fails."""
 
@@ -57,6 +62,24 @@ class PipelineConfig:
     def __post_init__(self) -> None:
         if self.timeout <= 0:
             raise ValueError("timeout must be greater than zero")
+
+    @classmethod
+    def from_sources(
+        cls,
+        *,
+        overrides: Mapping[str, Any] | None = None,
+        cli: Mapping[str, Any] | None = None,
+        env: Mapping[str, str] | None = None,
+        file: Mapping[str, Any] | None = None,
+    ) -> tuple[PipelineConfig, dict[str, str]]:
+        """Build a config from the documented precedence chain.
+
+        Returns the config plus a per-field provenance map for ``--show-config``.
+        """
+        from .config import resolve
+
+        values, provenance = resolve(overrides=overrides, cli=cli, env=env, file=file)
+        return cls(**values), provenance
 
 
 @dataclass
@@ -78,7 +101,9 @@ class PipelineResult:
         return result
 
 
-def normalise_formats(formats: str | Iterable[str]) -> tuple[str, ...]:
+def normalise_formats(
+    formats: str | Iterable[str], registry: RendererRegistry | None = None
+) -> tuple[str, ...]:
     """Expand ``both`` and reject unknown formats before any expensive work."""
     values = (formats,) if isinstance(formats, str) else tuple(formats)
     if not values:
@@ -88,7 +113,7 @@ def normalise_formats(formats: str | Iterable[str]) -> tuple[str, ...]:
         name = str(value).lower()
         expanded.extend(("canvas", "mermaid") if name == "both" else (name,))
     normalised = tuple(dict.fromkeys(expanded))
-    available = set(list_renderers())
+    available = set((registry or DEFAULT_REGISTRY).list())
     invalid = sorted(set(normalised) - available)
     if invalid:
         raise InputError(f"Unsupported output format(s): {', '.join(invalid)}. Available: {', '.join(sorted(available))}")
@@ -124,6 +149,53 @@ def collect_warnings(graph: Mapping[str, Any]) -> list[str]:
     except Exception:  # noqa: BLE001, S110 - 告警收集不应因布局异常而中断渲染结果
         pass
     return warnings
+
+
+def reconcile(
+    graph: dict[str, Any],
+    *,
+    title: str | None = None,
+    kind: str = "auto",
+    direction: str | None = None,
+    matrix_type: str | None = None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Align an extracted graph with the request before validation.
+
+    Hard constraints (``kind``, ``matrix_type``) raise on mismatch; soft
+    constraints (``title``, ``direction``, sibling ``order``) are overwritten or
+    filled in and reported, never silently. No paid retry is triggered here.
+    """
+    warnings: list[str] = []
+    if kind != "auto" and graph.get("kind") != kind:
+        raise RenderingError(
+            f"Vision model returned kind {graph.get('kind')!r}, but {kind!r} was requested."
+        )
+    if matrix_type and graph.get("matrix_type") != matrix_type:
+        raise RenderingError(
+            f"Vision model returned matrix_type {graph.get('matrix_type')!r}, "
+            f"but {matrix_type!r} was requested."
+        )
+    if title:
+        graph["title"] = title
+        warnings.append("标题已按请求覆盖")
+    if direction and graph.get("kind") in {"process", "graph"}:
+        graph["direction"] = direction
+    if graph.get("kind") == "mindmap":
+        siblings: dict[Any, list[dict[str, Any]]] = {}
+        for node in graph.get("nodes", []):
+            siblings.setdefault(node.get("parent"), []).append(node)
+        for group in siblings.values():
+            seen: set[int] = set()
+            for index, node in enumerate(group):
+                order = node.get("order")
+                if order is None:
+                    node["order"] = index
+                    seen.add(index)
+                elif order in seen:
+                    warnings.append(f"节点 {node.get('id')} 的 order 重复，已按输入顺序理解")
+                else:
+                    seen.add(order)
+    return graph, warnings
 
 
 def load_graph(path: str | Path) -> dict[str, Any]:
@@ -164,22 +236,32 @@ def render_graph(
     *,
     layout_options: LayoutOptions | None = None,
     measurer: TextMeasurer | None = None,
+    warnings: list[str] | None = None,
+    registry: RendererRegistry | None = None,
 ) -> dict[str, str]:
     """Render a graph into in-memory artifacts without touching the filesystem.
 
     The layout is computed once per graph and shared by every renderer that
     declares ``wants_layout``; legacy single-argument renderers are unaffected.
+    Renderer-side degradations (e.g. Mermaid description truncation) are
+    appended to ``warnings`` when the caller supplies a list.
     """
-    selected = normalise_formats(formats)
+    selected = normalise_formats(formats, registry)
+    registry = registry or DEFAULT_REGISTRY
     try:
         validated = validate_graph(dict(graph))
-        specs = [get_renderer(artifact_format) for artifact_format in selected]
+        specs = [registry.get(artifact_format) for artifact_format in selected]
         plan = None
         if any(spec.wants_layout for spec in specs):
             plan = layout(validated, layout_options, measurer)
         result: dict[str, str] = {}
         for artifact_format, spec in zip(selected, specs):
-            content = spec.render(validated, plan) if spec.wants_layout else spec.render(validated)
+            if spec.wants_layout:
+                content = spec.render(validated, plan)
+            elif spec.accepts_warnings:
+                content = spec.render(validated, warnings=warnings)
+            else:
+                content = spec.render(validated)
             if not isinstance(content, str):
                 raise RenderingError(f"Renderer '{artifact_format}' must return str")
             result[artifact_format] = content
@@ -201,8 +283,15 @@ class DiagramPipeline:
         result = pipeline.run(["diagram.png"], kind="auto", output_dir="build")
     """
 
-    def __init__(self, config: PipelineConfig | None = None):
+    def __init__(
+        self,
+        config: PipelineConfig | None = None,
+        registry: RendererRegistry | None = None,
+        cache: Any = None,
+    ):
         self.config = config or PipelineConfig()
+        self.registry = registry or DEFAULT_REGISTRY
+        self.cache = cache
 
     def extract(
         self,
@@ -210,6 +299,9 @@ class DiagramPipeline:
         *,
         title: str | None = None,
         kind: str = "auto",
+        direction: str | None = None,
+        matrix_type: str | None = None,
+        warnings: list[str] | None = None,
     ) -> dict[str, Any]:
         paths = [Path(path) for path in images]
         if not paths:
@@ -231,9 +323,16 @@ class DiagramPipeline:
                 timeout=self.config.timeout,
                 verify_tls=self.config.verify_tls,
             )
+            graph, reconcile_warnings = reconcile(
+                graph, title=title, kind=kind, direction=direction, matrix_type=matrix_type
+            )
+            if warnings is not None:
+                warnings.extend(reconcile_warnings)
             return validate_graph(graph)
         except ExtractTimeout as exc:
             raise ExtractionTimeout(str(exc)) from exc
+        except ExtractBusy as exc:
+            raise ExtractionBusy(str(exc)) from exc
         except Exception as exc:
             if isinstance(exc, PipelineError):
                 raise
@@ -249,7 +348,11 @@ class DiagramPipeline:
         layout_options: LayoutOptions | None = None,
         measurer: TextMeasurer | None = None,
     ) -> PipelineResult:
-        artifacts = render_graph(graph, formats, layout_options=layout_options, measurer=measurer)
+        render_warnings: list[str] = []
+        artifacts = render_graph(
+            graph, formats, layout_options=layout_options, measurer=measurer,
+            warnings=render_warnings, registry=self.registry,
+        )
         paths: dict[str, str] = {}
         if output_dir is not None:
             destination = Path(output_dir)
@@ -257,7 +360,7 @@ class DiagramPipeline:
                 destination.mkdir(parents=True, exist_ok=True)
                 name = _slug(basename or str(graph.get("title", "diagram")))
                 for artifact_format, content in artifacts.items():
-                    extension = get_renderer(artifact_format).extension
+                    extension = self.registry.get(artifact_format).extension
                     path = destination / f"{name}{extension}"
                     path.write_text(content, encoding="utf-8")
                     paths[artifact_format] = str(path.resolve())
@@ -267,7 +370,7 @@ class DiagramPipeline:
             graph=dict(graph),
             artifacts=artifacts,
             output_paths=paths,
-            warnings=collect_warnings(graph),
+            warnings=collect_warnings(graph) + render_warnings,
         )
 
     def run(
@@ -280,6 +383,9 @@ class DiagramPipeline:
         output_dir: str | Path | None = None,
         basename: str | None = None,
         merge: Mapping[str, Any] | None = None,
+        direction: str | None = None,
+        matrix_type: str | None = None,
+        force_refresh: bool = False,
     ) -> PipelineResult:
         """Extract and render one diagram; optionally stitch exactly two images.
 
@@ -287,7 +393,7 @@ class DiagramPipeline:
         and output path, for example ``{"offset": (40, 120)}``.
         """
         # Validate the cheap, synchronous options before any paid model call.
-        selected_formats = normalise_formats(formats)
+        selected_formats = normalise_formats(formats, self.registry)
         paths = [Path(path) for path in images]
         if not paths:
             raise InputError("At least one input image is required")
@@ -308,8 +414,28 @@ class DiagramPipeline:
             paths = [merged_path]
             merged_image = str(merged_path.resolve())
 
-        graph = self.extract(paths, title=title, kind=kind)
+        extract_warnings: list[str] = []
+        graph = None
+        key = None
+        if self.cache is not None and not force_refresh:
+            from .cache import cache_key
+            from .extract import SYSTEM_PROMPT
+
+            key = cache_key(
+                [p.read_bytes() for p in paths],
+                kind=kind, title=title, model=self.config.model,
+                prompt_hash=hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest(),
+            )
+            graph = self.cache.get(key)
+        if graph is None:
+            graph = self.extract(
+                paths, title=title, kind=kind, direction=direction,
+                matrix_type=matrix_type, warnings=extract_warnings,
+            )
+            if self.cache is not None and key is not None:
+                self.cache.put(key, graph)
         result = self.render(graph, formats=selected_formats, output_dir=output_root, basename=basename)
+        result.warnings = extract_warnings + result.warnings
         result.merged_image = merged_image
         result.merge_offset = merge_offset
         if output_root is not None:

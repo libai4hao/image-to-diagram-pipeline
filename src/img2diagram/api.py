@@ -13,8 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .extract import ExtractBusy
 from .pipeline import (
     DiagramPipeline,
+    ExtractionBusy,
     ExtractionError,
     ExtractionTimeout,
     InputError,
@@ -24,6 +26,7 @@ from .pipeline import (
     normalise_formats,
     render_graph,
 )
+from .registry import DEFAULT_REGISTRY
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +47,9 @@ def create_app(
     except ImportError as exc:  # pragma: no cover - depends on optional extra
         raise RuntimeError("HTTP API requires the optional dependency: pip install .[api]") from exc
 
-    engine = pipeline or DiagramPipeline(PipelineConfig())
+    engine = pipeline or DiagramPipeline(
+        PipelineConfig(), registry=DEFAULT_REGISTRY.child().freeze()
+    )
     expected_token = service_token or os.getenv("IMG2DIAGRAM_SERVICE_TOKEN")
     app = FastAPI(title="Image-to-Diagram Pipeline API", version=__version__)
     # FastAPI 在路由注册时解析默认值；把 File(...) 提出参数默认位置，避免每次 import 都构造一次
@@ -87,6 +92,8 @@ def create_app(
     ) -> dict[str, Any]:
         if not files:
             raise HTTPException(status_code=400, detail="At least one image file is required")
+        if len(files) > 4:
+            raise HTTPException(status_code=400, detail="At most 4 images per request")
         raw_formats = [item.strip() for item in formats.split(",") if item.strip()]
         try:
             # Reject an invalid format before spending a vision-model call.
@@ -128,6 +135,14 @@ def create_app(
             raise
         except ExtractionTimeout as exc:
             raise HTTPException(status_code=504, detail=str(exc)) from exc
+        except ExtractBusy as exc:
+            return JSONResponse(
+                status_code=503, content={"detail": str(exc)}, headers={"Retry-After": "5"}
+            )
+        except ExtractionBusy as exc:
+            return JSONResponse(
+                status_code=503, content={"detail": str(exc)}, headers={"Retry-After": "5"}
+            )
         except ExtractionError as exc:
             # Upstream vision failure is a bad gateway, not a bad client request.
             raise HTTPException(status_code=502, detail=str(exc)) from exc

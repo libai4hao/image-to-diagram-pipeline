@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0 - Mindmap Density, Format Degradation & Architecture Guards
+
+设计报告 M4 + M5（#6/#8/#9/#10/#12/#14/#11/#13）。M6 多图拼接仍单独排期。
+
+- **导图布局（#6）**：compass 预设改为相对根节点盒推导，显式根坐标不再与回退环中心漂移；一级分支 >9 时切换到 balanced 双列贪心堆叠（按度量高度分左右、根居中），任意分支数不碰撞。≤9 分支观感与旧样例一致。
+- **卡片粒度（#8）**：新增 `LayoutOptions.density`（`branch` 默认 / `node` / `hybrid`）与 `hybrid_depth`，不进 graph schema。`node` 用简化 Reingold–Tilford 块树给每个节点独立成卡（子树高度由共享度量得出，O(n)）；`hybrid` 深度 ≤k 独立成卡、更深的折叠进父卡片列表。0.5.0 默认仍为 `branch`。
+- **格式能力降级（#9）**：Mermaid 不再静默丢 description。mindmap 把描述输出为「备注：」子叶子；flowchart 与 matrix 条目把描述以 `<br/>` 追加进标签，超过 160 字截断并告警。所有截断经 `render_graph(..., warnings=...)` / `PipelineResult.warnings` 上报。Canvas 侧本就保留描述，不变。
+- **请求一致性 reconcile（#10）**：extract 之后、validate 之前新增 `reconcile()`。`kind`/`matrix_type` 为硬约束（不一致报错）；`title`/`direction` 为软约束（覆盖并告警「标题已按请求覆盖」）；mindmap 同级 `order` 缺失按输入顺序补齐、重复告警。不触发付费重试。
+- **配置统一（#12）**：`PipelineConfig.from_sources()` 与 `config.resolve()` 按 显式 > CLI > `IMG2DIAGRAM_*` > `OPENAI_*` > 配置文件 > 默认 的优先级合并；配置文件用 TOML（Python 3.10 经 `tomli` 条件依赖）或 JSON，且只允许 `api_key_env` 指向环境变量、不存明文密钥。CLI 补 `--config/--base-url/--model/--timeout/--no-verify-tls/--show-config`（密钥脱敏打印来源）。
+- **注册表实例化（#14）**：`RendererRegistry` 带 `child()` 继承与 `freeze()` 快照；`DiagramPipeline(registry=...)` 注入；HTTP 启动时冻结子副本，并发请求不受动态增删影响。entry points（`img2diagram.renderers`）惰性加载，单个插件失败只记入 `load_errors`、被请求时才报错，其余格式不受影响。模块级 `register_renderer` 等转调 `DEFAULT_REGISTRY`，签名不变。
+- **并发与请求护栏（#11）**：进程内 `BoundedSemaphore`（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2）限制同时上游调用，排队超时（`IMG2DIAGRAM_QUEUE_TIMEOUT`，默认 30s）抛 `ExtractBusy`，HTTP 映射 503 + `Retry-After`。请求级护栏：最多 4 张图、总像素上限 40MP、长边 >2048 先经 Pillow 缩放再发送（直接降低视觉输入成本）、上游 `max_tokens` 上限 8192。
+- **缓存与幂等（#13）**：键 = sha256(图片字节 + 规范化参数)，参数含 `SYSTEM_PROMPT` 哈希（升级提示词不会命中旧结果）；只缓存通过校验的 graph JSON、不缓存渲染产物（布局改进无需失效），失败不缓存。`DirCache` 临时文件 + 原子重命名，`Cache` 为 Protocol 可换后端。CLI `run` 默认开启（`--no-cache` / `--force-refresh`），HTTP 默认关闭。
+- **测试**：新增 `test_mindmap_density.py`、`test_architecture.py`，覆盖 balanced 无碰撞、density node/hybrid、Mermaid 降级告警、reconcile、配置优先级、注册表 child/freeze/失败隔离、缓存命中与 force-refresh、并发饱和 503、图片数/像素/缩放护栏。测试总数 149 → 170，ruff 零告警。
+
+部署注意：多 worker 时总并发 = workers × `IMG2DIAGRAM_MAX_CONCURRENCY`，请在 nginx 用 `limit_req` 兜底；线程池中的上游调用无法被客户端断开取消，只能靠 `timeout` 兜底。
+
 ## 0.4.0 - Layout Contract & Size-Driven Geometry
 
 布局主线重构（设计报告 M0–M3）。核心是把「三套坐标来源 + 渲染器反推连线」收敛为一份独立的布局数据契约，其余改进都建立在契约之上。本版本含有意的输出变化，已有 `.canvas` 重新渲染后会与旧文件不同。

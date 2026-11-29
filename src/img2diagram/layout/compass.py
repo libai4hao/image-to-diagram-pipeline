@@ -1,8 +1,14 @@
-"""Compass-sector mindmap placement (one card per first-level branch).
+"""Mindmap placement: compass sectors, balanced columns, or per-node trees.
 
-0.4.0 keeps the historical presets byte-for-byte; the balanced radial layout
-and per-node density arrive in M4. Presets are absolute for now (the known
-centre drift for >9 branches is tracked there too).
+``density='branch'`` (default) keeps one card per first-level branch. Up to nine
+branches use the historical compass presets, now derived relative to the root
+box so an explicitly-positioned root no longer drifts from the fallback ring.
+More than nine branches switch to a balanced two-column stack that cannot
+collide regardless of branch count.
+
+``density='node'`` / ``'hybrid'`` give independent cards to every node (or to
+nodes down to ``hybrid_depth``) using a tidy block tree whose subtree heights
+come from the shared text measurer.
 """
 
 from __future__ import annotations
@@ -12,8 +18,11 @@ from typing import Any
 
 from ..schema import child_map, int_field
 from .contract import Box, DiagramLayout, EdgePlan, LayoutOptions, bounding_box
+from .measure import HeuristicMeasurer, TextMeasurer
 
-# x, y, width, height, attachment side from the root, branch colour
+# x, y, width, height, attachment side from the root, branch colour.
+# Offsets are relative to the historical default root origin (1050, 860).
+_ROOT_ORIGIN = (1050, 860)
 _PRESETS = [
     (240, 80, 560, 360, "top", "6"),
     (1650, 100, 620, 420, "top", "5"),
@@ -37,49 +46,192 @@ def branch_color(index: int) -> str:
 def _preset(index: int, total: int) -> tuple[int, int, int, int, str]:
     if index < len(_PRESETS):
         x, y, w, h, side, _ = _PRESETS[index]
-        return x, y, w, h, side
+        return x - _ROOT_ORIGIN[0], y - _ROOT_ORIGIN[1], w, h, side
     angle = 2 * math.pi * index / max(1, total)
     return (
-        int(1180 + 1050 * math.cos(angle)),
-        int(950 + 850 * math.sin(angle)),
+        int(1050 * math.cos(angle)),
+        int(850 * math.sin(angle)),
         520,
         300,
         "right",
     )
 
 
-def plan_compass(
+def _subtree_lines(node: dict[str, Any], children: dict[str, list[dict[str, Any]]]) -> list[str]:
+    lines: list[str] = []
+
+    def walk(parent_id: str, depth: int) -> None:
+        for child in children[parent_id]:
+            lines.append("  " * depth + child["label"])
+            if child.get("description"):
+                lines.append("  " * (depth + 1) + "备注：" + child["description"])
+            walk(child["id"], depth + 1)
+
+    walk(node["id"], 0)
+    if node.get("description"):
+        lines.append(node["description"])
+    return lines
+
+
+def _root_box(graph: dict[str, Any]) -> Box:
+    root_node = next(n for n in graph["nodes"] if n["id"] == graph["root"])
+    return Box(
+        int_field(root_node, "x", _ROOT_ORIGIN[0]),
+        int_field(root_node, "y", _ROOT_ORIGIN[1]),
+        int_field(root_node, "width", 430),
+        int_field(root_node, "height", 150),
+    )
+
+
+def _compass(
     graph: dict[str, Any],
-    options: LayoutOptions | None = None,
-    measurer: Any = None,
+    children: dict[str, list[dict[str, Any]]],
+    root_box: Box,
+    branches: list[dict[str, Any]],
 ) -> DiagramLayout:
-    options = options or LayoutOptions()
-    children = child_map(graph)
-    root_id = graph["root"]
-    root_node = next(n for n in graph["nodes"] if n["id"] == root_id)
-    boxes: dict[str, Box] = {
-        root_id: Box(
-            int_field(root_node, "x", 1050),
-            int_field(root_node, "y", 860),
-            int_field(root_node, "width", 430),
-            int_field(root_node, "height", 150),
-        )
-    }
-    branches = children[root_id]
+    boxes: dict[str, Box] = {graph["root"]: root_box}
     plans: list[EdgePlan] = []
     for index, branch in enumerate(branches):
-        x, y, w, h, side = _preset(index, len(branches))
+        dx, dy, w, h, side = _preset(index, len(branches))
         boxes[branch["id"]] = Box(
-            int_field(branch, "x", x),
-            int_field(branch, "y", y),
+            int_field(branch, "x", root_box.x + dx),
+            int_field(branch, "y", root_box.y + dy),
             int_field(branch, "width", w),
             int_field(branch, "height", h),
         )
         plans.append(EdgePlan(index, side, _OPPOSITE[side]))
     return DiagramLayout(
-        kind="mindmap",
-        strategy="compass",
-        boxes=boxes,
-        edges=plans,
+        kind="mindmap", strategy="compass", boxes=boxes, edges=plans,
         bounds=bounding_box(boxes),
     )
+
+
+def _balanced(
+    graph: dict[str, Any],
+    children: dict[str, list[dict[str, Any]]],
+    root_box: Box,
+    branches: list[dict[str, Any]],
+    options: LayoutOptions,
+    measurer: TextMeasurer,
+) -> DiagramLayout:
+    width = options.mindmap_branch_width
+    gutter = options.mindmap_gutter
+    heights = [
+        measurer.card_size(
+            b["label"], "\n".join(_subtree_lines(b, children)), width=width
+        )[1]
+        for b in branches
+    ]
+    left: list[int] = []
+    right: list[int] = []
+    lh = rh = 0
+    for index, height in enumerate(heights):
+        if lh <= rh:
+            left.append(index)
+            lh += height + gutter
+        else:
+            right.append(index)
+            rh += height + gutter
+    span = max(lh - gutter if left else 0, rh - gutter if right else 0)
+    top = root_box.cy - span / 2
+    boxes: dict[str, Box] = {graph["root"]: root_box}
+    plans: list[EdgePlan] = []
+    cursor = top
+    for index in left:
+        h = heights[index]
+        boxes[branches[index]["id"]] = Box(
+            int(root_box.x - options.mindmap_hgap - width), int(cursor), width, h
+        )
+        plans.append(EdgePlan(index, "left", "right"))
+        cursor += h + gutter
+    cursor = top
+    for index in right:
+        h = heights[index]
+        boxes[branches[index]["id"]] = Box(
+            int(root_box.right + options.mindmap_hgap), int(cursor), width, h
+        )
+        plans.append(EdgePlan(index, "right", "left"))
+        cursor += h + gutter
+    return DiagramLayout(
+        kind="mindmap", strategy="balanced", boxes=boxes, edges=plans,
+        bounds=bounding_box(boxes),
+    )
+
+
+def _tree(
+    graph: dict[str, Any],
+    children: dict[str, list[dict[str, Any]]],
+    root_box: Box,
+    options: LayoutOptions,
+    measurer: TextMeasurer,
+) -> DiagramLayout:
+    depth: dict[str, int] = {graph["root"]: 0}
+    stack = [graph["root"]]
+    while stack:
+        current = stack.pop()
+        for child in children[current]:
+            depth[child["id"]] = depth[current] + 1
+            stack.append(child["id"])
+    limit = options.hybrid_depth if options.density == "hybrid" else math.inf
+    independent = {nid for nid, d in depth.items() if d <= limit}
+    width = options.mindmap_branch_width
+    gutter = options.mindmap_gutter
+    nodes_by_id = {n["id"]: n for n in graph["nodes"]}
+    height: dict[str, int] = {}
+    for nid in independent:
+        node = nodes_by_id[nid]
+        folded = "" if options.density == "node" else "\n".join(_subtree_lines(node, children))
+        height[nid] = measurer.card_size(node["label"], folded, width=width)[1]
+    kids = {
+        nid: [c["id"] for c in children[nid] if c["id"] in independent]
+        for nid in independent
+    }
+    block: dict[str, int] = {}
+
+    def block_height(nid: str) -> int:
+        if nid in block:
+            return block[nid]
+        if not kids[nid]:
+            block[nid] = height[nid]
+        else:
+            total = sum(block_height(c) for c in kids[nid]) + gutter * (len(kids[nid]) - 1)
+            block[nid] = max(height[nid], total)
+        return block[nid]
+
+    boxes: dict[str, Box] = {}
+    plans: list[EdgePlan] = []
+
+    def place(nid: str, d: int, top: float) -> None:
+        bh = block_height(nid)
+        y = top + (bh - height[nid]) / 2
+        boxes[nid] = Box(
+            root_box.x + d * (width + options.mindmap_hgap), int(y), width, height[nid]
+        )
+        cursor = top
+        for child in kids[nid]:
+            plans.append(EdgePlan(len(plans), "right", "left", from_id=nid, to_id=child))
+            place(child, d + 1, cursor)
+            cursor += block_height(child) + gutter
+
+    place(graph["root"], 0, root_box.y)
+    return DiagramLayout(
+        kind="mindmap", strategy="tree", boxes=boxes, edges=plans,
+        bounds=bounding_box(boxes), density=options.density,
+    )
+
+
+def plan_compass(
+    graph: dict[str, Any],
+    options: LayoutOptions | None = None,
+    measurer: TextMeasurer | None = None,
+) -> DiagramLayout:
+    options = options or LayoutOptions()
+    measurer = measurer or HeuristicMeasurer(text_scale=options.text_scale)
+    children = child_map(graph)
+    root_box = _root_box(graph)
+    branches = children[graph["root"]]
+    if options.density in {"node", "hybrid"}:
+        return _tree(graph, children, root_box, options, measurer)
+    if len(branches) <= len(_PRESETS):
+        return _compass(graph, children, root_box, branches)
+    return _balanced(graph, children, root_box, branches, options, measurer)

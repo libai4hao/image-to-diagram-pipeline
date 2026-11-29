@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import mimetypes
 import os
 import re
+import threading
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -47,6 +49,21 @@ class ExtractTimeout(ExtractError):
     """The vision endpoint did not answer within the configured timeout."""
 
 
+class ExtractBusy(ExtractError):
+    """Too many concurrent upstream calls; the caller should retry later."""
+
+
+# Per-process cap on simultaneous paid upstream calls. With N workers the total
+# concurrency is N * IMG2DIAGRAM_MAX_CONCURRENCY; put nginx limit_req in front.
+_MAX_CONCURRENCY = max(1, int(os.getenv("IMG2DIAGRAM_MAX_CONCURRENCY", "2")))
+_UPSTREAM_SEM = threading.BoundedSemaphore(_MAX_CONCURRENCY)
+_QUEUE_TIMEOUT = float(os.getenv("IMG2DIAGRAM_QUEUE_TIMEOUT", "30"))
+MAX_IMAGES = 4
+MAX_TOTAL_PIXELS = 40_000_000
+MAX_EDGE = 2048
+MAX_TOKENS = 8192
+
+
 class _InvalidGraphJSON(ExtractError):
     """The model's answer was not a JSON object; retrying is worth one attempt."""
 
@@ -72,7 +89,12 @@ def _strip_json_fence(text: str) -> str:
     return value
 
 
-def _image_data_url(path: Path) -> str:
+def _image_data_url(path: Path) -> tuple[str, int]:
+    """Return (data URL, pixel count), downscaling oversized rasters first.
+
+    Shrinking the long edge to MAX_EDGE before upload directly cuts the vision
+    model's input cost; the pixel budget guards against decompression bombs.
+    """
     if not path.is_file():
         raise FileNotFoundError(f"Input image does not exist: {path}")
     size = path.stat().st_size
@@ -86,11 +108,21 @@ def _image_data_url(path: Path) -> str:
             image.verify()
     except (UnidentifiedImageError, OSError) as exc:
         raise ValueError(f"Input is not a supported readable raster image: {path}") from exc
-    # Trust the decoded raster format over the file extension: a PNG renamed to
-    # .jpg must not be advertised to the model as image/jpeg.
-    mime = Image.MIME.get(image_format or "") or mimetypes.guess_type(path.name)[0] or "image/png"
-    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
-    return f"data:{mime};base64,{encoded}"
+    with Image.open(path) as image:
+        pixels = image.width * image.height
+        if pixels > MAX_TOTAL_PIXELS:
+            raise ValueError(f"Input image exceeds the {MAX_TOTAL_PIXELS} pixel budget: {path}")
+        if max(image.width, image.height) > MAX_EDGE:
+            image.thumbnail((MAX_EDGE, MAX_EDGE))
+            buffer = io.BytesIO()
+            image.convert("RGB").save(buffer, format="PNG")
+            raw = buffer.getvalue()
+            mime = "image/png"
+        else:
+            raw = path.read_bytes()
+            mime = Image.MIME.get(image_format or "") or mimetypes.guess_type(path.name)[0] or "image/png"
+    encoded = base64.b64encode(raw).decode("ascii")
+    return f"data:{mime};base64,{encoded}", pixels
 
 
 def _request_text(
@@ -173,6 +205,8 @@ def extract_graph(
     paths = [Path(p) for p in images]
     if not paths:
         raise ValueError("At least one image is required")
+    if len(paths) > MAX_IMAGES:
+        raise ValueError(f"At most {MAX_IMAGES} images per request are supported")
 
     schema = {
         "schema_version": "1.0",
@@ -230,8 +264,13 @@ def extract_graph(
         + json.dumps(schema, ensure_ascii=False, indent=2)
     )
     content: list[dict[str, Any]] = [{"type": "text", "text": instruction}]
+    total_pixels = 0
     for path in paths:
-        content.append({"type": "image_url", "image_url": {"url": _image_data_url(path)}})
+        data_url, pixels = _image_data_url(path)
+        total_pixels += pixels
+        content.append({"type": "image_url", "image_url": {"url": data_url}})
+    if total_pixels > MAX_TOTAL_PIXELS:
+        raise ValueError(f"Combined input exceeds the {MAX_TOTAL_PIXELS} pixel budget")
 
     if requests is None:
         raise RuntimeError(
@@ -262,19 +301,27 @@ def extract_graph(
                 {"role": "user", "content": content},
             ],
             "response_format": {"type": "json_object"},
+            "max_tokens": MAX_TOKENS,
         }
 
-    text = _request_text(url, headers, body(retry=False), timeout=timeout, verify_tls=verify_tls)
+    if not _UPSTREAM_SEM.acquire(timeout=_QUEUE_TIMEOUT):
+        raise ExtractBusy(
+            f"Upstream concurrency limit ({_MAX_CONCURRENCY}) reached; retry shortly"
+        )
     try:
-        graph = _decode_graph(text)
-    except _InvalidGraphJSON:
-        # Some endpoints still ignore response_format and wrap JSON in fences or
-        # prose. One stricter retry is cheaper than failing an already-paid call.
-        text = _request_text(url, headers, body(retry=True), timeout=timeout, verify_tls=verify_tls)
+        text = _request_text(url, headers, body(retry=False), timeout=timeout, verify_tls=verify_tls)
         try:
             graph = _decode_graph(text)
-        except _InvalidGraphJSON as exc:
-            raise ExtractError(f"{exc} (retried once)") from exc
+        except _InvalidGraphJSON:
+            # Some endpoints still ignore response_format and wrap JSON in fences or
+            # prose. One stricter retry is cheaper than failing an already-paid call.
+            text = _request_text(url, headers, body(retry=True), timeout=timeout, verify_tls=verify_tls)
+            try:
+                graph = _decode_graph(text)
+            except _InvalidGraphJSON as exc:
+                raise ExtractError(f"{exc} (retried once)") from exc
+    finally:
+        _UPSTREAM_SEM.release()
 
     if kind != "auto" and graph.get("kind") != kind:
         raise ExtractError(

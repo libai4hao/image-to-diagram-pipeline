@@ -39,6 +39,32 @@ def _report_warnings(graph: dict) -> None:
         print(f"WARN: {message}", file=sys.stderr)
 
 
+def _add_config_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--config", type=Path, default=None, help="TOML/JSON config file")
+    parser.add_argument("--base-url", default=None)
+    parser.add_argument("--model", default=None)
+    parser.add_argument("--timeout", type=float, default=None)
+    parser.add_argument("--no-verify-tls", action="store_true")
+    parser.add_argument("--show-config", action="store_true", help="Print resolved config sources and exit")
+
+
+def _config_from_args(args: argparse.Namespace) -> tuple[PipelineConfig, dict[str, str]]:
+    from .config import load_config_file, masked
+
+    file_data = load_config_file(args.config) if args.config else None
+    cli = {
+        "base_url": args.base_url,
+        "model": args.model,
+        "timeout": args.timeout,
+        "verify_tls": False if args.no_verify_tls else None,
+    }
+    config, provenance = PipelineConfig.from_sources(cli=cli, file=file_data)
+    return config, masked(provenance, {
+        "base_url": config.base_url, "api_key": config.api_key, "model": config.model,
+        "timeout": config.timeout, "verify_tls": config.verify_tls,
+    })
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="img2diagram",
@@ -68,6 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
     extract.add_argument("-o", "--output", required=True, type=Path)
     extract.add_argument("--title", default=None)
     extract.add_argument("--kind", choices=["auto", "mindmap", "process", "graph", "matrix"], default="auto")
+    _add_config_flags(extract)
 
     render = sub.add_parser("render", help="Render an edited graph.json")
     render.add_argument("graph", type=Path)
@@ -106,6 +133,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--prefer-second-from-y", type=int, default=None)
     run.add_argument("--clear-uncovered", action="store_true")
     run.add_argument("--crop-bottom", type=int, default=0)
+    run.add_argument("--no-cache", action="store_true", help="Bypass the local graph cache")
+    run.add_argument("--force-refresh", action="store_true", help="Re-extract even if a cache entry exists")
+    _add_config_flags(run)
 
     return parser
 
@@ -126,7 +156,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "extract":
-            graph = DiagramPipeline(PipelineConfig()).extract(
+            config, sources = _config_from_args(args)
+            if args.show_config:
+                for field, line in sources.items():
+                    print(f"{field}: {line}")
+                return 0
+            graph = DiagramPipeline(config).extract(
                 args.images, title=args.title, kind=args.kind
             )
             graph_path = save_graph(graph, args.output)
@@ -177,6 +212,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "run":
+            config, sources = _config_from_args(args)
+            if args.show_config:
+                for field, line in sources.items():
+                    print(f"{field}: {line}")
+                return 0
             merge_options = None
             if args.offset is not None or args.auto_stitch:
                 merge_options = {
@@ -185,13 +225,17 @@ def main(argv: list[str] | None = None) -> int:
                     "clear_uncovered": args.clear_uncovered,
                     "crop_bottom": args.crop_bottom,
                 }
-            result = DiagramPipeline().run(
+            from .cache import DirCache, default_cache_root
+
+            cache = None if args.no_cache else DirCache(default_cache_root())
+            result = DiagramPipeline(config, cache=cache).run(
                 args.images,
                 title=args.title,
                 kind=args.kind,
                 formats=args.format,
                 output_dir=args.output_dir,
                 merge=merge_options,
+                force_refresh=args.force_refresh,
             )
             if result.merged_image:
                 offset = result.merge_offset or (0, 0)

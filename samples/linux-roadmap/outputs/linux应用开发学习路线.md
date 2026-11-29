@@ -51,6 +51,7 @@ mindmap
       C++
       Shell
       Pyhon
+        备注：按原图保留拼写；建议核对是否应为 Python。
     Linux系统编程
       IO库
       进程

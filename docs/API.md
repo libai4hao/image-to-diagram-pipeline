@@ -24,7 +24,7 @@ python -m pip install "image-to-diagram-pipeline[extract]"
 从 Git 仓库安装（将组织和仓库地址替换为实际地址）：
 
 ```powershell
-python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.4.0"
+python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.5.0"
 ```
 
 也可以使用 Git submodule，将本仓库固定到某个 tag 或 commit，再执行 `pip install -e ./vendor/image-to-diagram-pipeline`。
@@ -60,7 +60,7 @@ artifacts = render_graph(graph, ("canvas", "mermaid"))
 
 `render_graph` 只生成内存字符串，不读写文件；适合 Web 后端、编辑器插件和自定义存储。
 
-## 布局契约与选项（0.4.0）
+## 布局契约与选项（0.5.0）
 
 所有渲染器消费同一份布局结果。布局入口只有一个：
 
@@ -85,7 +85,26 @@ artifacts = render_graph(graph, ("canvas",), layout_options=LayoutOptions.compat
 - `max_side_edges` / `vary_parallel_edges` / `long_edge_channels`：边侧分摊、平行边旋转、长边通道占位。
 - `text_scale`：文本度量安全系数的微调倍率。
 
-`LayoutOptions.compat()` 复现 0.4.0 之前的旧版几何（start 对齐、关闭交叉最小化与边侧分摊、环图全退网格），用于需要与旧输出逐字节一致的场景。文本度量默认用启发式 `HeuristicMeasurer`；可选 `FontMeasurer(font_path)` 用 Pillow 精确度量，布局与渲染共用同一实例。旧 `LayoutPlan` / `plan_positions` 仍可用，但会发出 `DeprecationWarning`。
+`LayoutOptions.compat()` 复现 0.4 之前的旧版几何（start 对齐、关闭交叉最小化与边侧分摊、环图全退网格），用于需要与旧输出逐字节一致的场景。文本度量默认用启发式 `HeuristicMeasurer`；可选 `FontMeasurer(font_path)` 用 Pillow 精确度量，布局与渲染共用同一实例。旧 `LayoutPlan` / `plan_positions` 仍可用，但会发出 `DeprecationWarning`。
+
+## 配置、缓存与并发（0.5.0）
+
+配置按固定优先级合并：显式参数 > CLI 参数 > `IMG2DIAGRAM_*` 环境变量 > `OPENAI_*` 环境变量 > 配置文件 > 默认值。
+
+```python
+from img2diagram import PipelineConfig
+
+config, provenance = PipelineConfig.from_sources(
+    cli={"model": "vision-model"},
+    file={"base_url": "http://127.0.0.1:11434/v1", "api_key_env": "MY_KEY"},
+)
+```
+
+配置文件支持 TOML（Python 3.10 需 `tomli`，已作条件依赖）或 JSON；文件中不存明文密钥，只用 `api_key_env` 指向环境变量名。CLI 提供 `--config / --base-url / --model / --timeout / --no-verify-tls / --show-config`，`--show-config` 打印各项取值来源（密钥脱敏）。
+
+缓存只存通过校验的 graph JSON，键为 sha256(图片字节 + 规范化参数)，参数包含系统提示词哈希，因此升级提示词不会命中旧结果；渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。
+
+并发护栏：进程内信号量限制同时上游调用数（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2），排队超时返回 503 + `Retry-After`；单次请求最多 4 张图、总像素上限 40MP、长边超过 2048 先缩放再发送、上游 `max_tokens` 上限 8192。注册表为实例（`RendererRegistry.child()/freeze()`），HTTP 启动时冻结快照；entry-point 插件惰性加载，失败隔离到 `load_errors`。
 
 ## 命令行：作为现有任务的子进程
 
@@ -168,6 +187,8 @@ img2diagram serve --host 127.0.0.1 --port 8765
 响应包含 `graph`、各格式 artifact 文本和 `warnings`。视觉模型调用是同步阻塞的，路由内通过 `run_in_threadpool` 交给线程池执行，避免并发请求互相堵住事件循环；调用方负责将结果写到自己的存储。
 
 **安全边界：** 默认只绑定 `127.0.0.1`。`img2diagram serve` 在未设置 `IMG2DIAGRAM_SERVICE_TOKEN` 时拒绝绑定非 loopback 地址，避免把计费模型变成开放代理。不要直接把无认证服务暴露到公网；远程部署前应增加身份认证、访问控制、请求体限制、速率限制和 HTTPS。视觉模型 API Key 只放在服务端环境变量，不能由浏览器或客户端传入。
+
+**部署局限：** 并发信号量是每进程一份，多 worker 部署时总并发 = workers × `IMG2DIAGRAM_MAX_CONCURRENCY`，请在 nginx 用 `limit_req` 兜底（例如 `limit_req_zone $binary_remote_addr zone=diagram:10m rate=2r/s;` 加 `limit_req zone=diagram burst=4 nodelay;`）。线程池里的上游调用无法被客户端断开取消，只能靠 `timeout` 兜底。
 
 ## 错误处理
 

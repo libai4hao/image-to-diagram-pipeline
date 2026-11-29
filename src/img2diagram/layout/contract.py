@@ -47,6 +47,8 @@ class EdgePlan:
     index: int  # index into graph['edges']; compass uses branch order
     from_side: str  # left / right / top / bottom
     to_side: str
+    from_id: str | None = None  # mindmap tree edges carry explicit endpoints
+    to_id: str | None = None
 
 
 @dataclass
@@ -61,6 +63,7 @@ class DiagramLayout:
     cycle: bool = False
     direction: str = "LR"
     back_edges: set[int] = field(default_factory=set)
+    density: str = "branch"  # mindmap card granularity actually used
 
 
 @dataclass(frozen=True)
@@ -91,6 +94,11 @@ class LayoutOptions:
     matrix_gutter: tuple[int, int] = (60, 60)
     matrix_size: tuple[int, int] = (500, 420)
     max_crossing_nodes: int = 200
+    density: str = "branch"  # mindmap card granularity: branch / node / hybrid
+    hybrid_depth: int = 1  # hybrid: nodes at depth <= this stay independent
+    mindmap_branch_width: int = 560
+    mindmap_gutter: int = 60  # vertical gap between stacked branch cards
+    mindmap_hgap: int = 120  # horizontal gap between root and branch columns
 
     @classmethod
     def compat(cls) -> LayoutOptions:

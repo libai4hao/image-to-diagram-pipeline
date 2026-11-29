@@ -164,7 +164,9 @@ image-to-diagram-pipeline/
 │   ├── merge.py               # 手动偏移拼图、可选 ORB 自动对齐
 │   ├── extract.py             # OpenAI-compatible 视觉模型提取
 │   ├── pipeline.py            # 稳定 Python API / 流水线门面
-│   ├── registry.py            # 自定义 Renderer 插件注册
+│   ├── registry.py            # 自定义 Renderer 插件注册（实例化注册表）
+│   ├── config.py              # 配置优先级解析（TOML/JSON + 环境变量）
+│   ├── cache.py               # 内容寻址 graph 缓存（原子写入）
 │   ├── batch.py               # Manifest 批处理
 │   ├── api.py                 # 可选 FastAPI HTTP 适配器
 │   ├── render_canvas.py       # Obsidian Canvas 渲染
@@ -215,7 +217,7 @@ MIT
 
 ---
 
-## 其他项目调用与已有流程接入（v0.4.0）
+## 其他项目调用与已有流程接入（v0.5.0）
 
 本项目现在提供稳定的公开 Python API、HTTP 服务适配器、批处理 Manifest 和可插拔 Renderer。推荐让业务项目依赖公开接口，而不是复制内部代码。
 

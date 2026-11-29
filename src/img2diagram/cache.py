@@ -1,0 +1,82 @@
+"""Content-addressed cache of validated graph JSON (never rendered artifacts).
+
+The key hashes the image bytes plus canonical request parameters *including a
+hash of the system prompt*, so upgrading the prompt cannot hit stale results.
+Only graphs that passed validation are stored; failures are never cached.
+Because rendered output is not cached, layout improvements need no invalidation.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import tempfile
+from pathlib import Path
+from typing import Any, Protocol
+
+
+class Cache(Protocol):
+    def get(self, key: str) -> dict[str, Any] | None: ...
+    def put(self, key: str, graph: dict[str, Any]) -> None: ...
+
+
+def cache_key(
+    image_bytes: list[bytes],
+    *,
+    kind: str,
+    title: str | None,
+    model: str | None,
+    prompt_hash: str,
+    schema_version: str = "1.0",
+) -> str:
+    params = json.dumps(
+        {
+            "kind": kind,
+            "title": title,
+            "model": model,
+            "schema_version": schema_version,
+            "prompt": prompt_hash,
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    digest = hashlib.sha256()
+    for raw in image_bytes:
+        digest.update(raw)
+    digest.update(params.encode("utf-8"))
+    return digest.hexdigest()
+
+
+class DirCache:
+    """Local directory store with atomic writes (temp file + rename)."""
+
+    def __init__(self, root: str | Path) -> None:
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def _path(self, key: str) -> Path:
+        return self.root / f"{key}.json"
+
+    def get(self, key: str) -> dict[str, Any] | None:
+        path = self._path(key)
+        if not path.is_file():
+            return None
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+
+    def put(self, key: str, graph: dict[str, Any]) -> None:
+        fd, tmp = tempfile.mkstemp(dir=self.root, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(graph, handle, ensure_ascii=False)
+            os.replace(tmp, self._path(key))
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+
+def default_cache_root() -> Path:
+    return Path(os.getenv("IMG2DIAGRAM_CACHE_DIR", Path.home() / ".cache" / "img2diagram"))
