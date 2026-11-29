@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0",
+  "title": "Spring MVC执行流程",
+  "kind": "process",
+  "direction": "LR",
+  "nodes": [
+    {"id": "browser", "label": "浏览器", "shape": "pill", "x": 80, "y": 560, "width": 230, "height": 120},
+    {"id": "dispatcher", "label": "DispatcherServlet\n前端控制器", "x": 620, "y": 560, "width": 340, "height": 150, "color": "5"},
+    {"id": "handler-mapping", "label": "HandlerMapping\n处理器映射器", "x": 1300, "y": 520, "width": 330, "height": 150},
+    {"id": "view-resolver", "label": "ViewResolver\n视图解析器", "x": 650, "y": 100, "width": 300, "height": 140},
+    {"id": "handler-adapter", "label": "HandlerAdapter\n处理器适配器", "x": 650, "y": 1080, "width": 330, "height": 150},
+    {"id": "controller", "label": "Handler处理器\n也称 Controller", "x": 1320, "y": 1090, "width": 330, "height": 150},
+    {"id": "view", "label": "View\nJSP、FreeMarker等", "x": 80, "y": 1090, "width": 300, "height": 150}
+  ],
+  "edges": [
+    {"from": "browser", "to": "dispatcher", "label": "1. HTTP请求"},
+    {"from": "dispatcher", "to": "handler-mapping", "label": "2. 请求查找Handler"},
+    {"from": "handler-mapping", "to": "dispatcher", "label": "3. 返回一个执行链"},
+    {"from": "dispatcher", "to": "handler-adapter", "label": "4. 请求适配器"},
+    {"from": "handler-adapter", "to": "controller", "label": "5. 执行Handler"},
+    {"from": "controller", "to": "handler-adapter", "label": "6. 返回ModelAndView"},
+    {"from": "handler-adapter", "to": "dispatcher", "label": "7. 返回ModelAndView"},
+    {"from": "dispatcher", "to": "view-resolver", "label": "8. 请求视图解析器"},
+    {"from": "view-resolver", "to": "dispatcher", "label": "9. 返回View"},
+    {"from": "dispatcher", "to": "view", "label": "10. 视图渲染"},
+    {"from": "view", "to": "browser", "label": "11. HTTP响应"}
+  ],
+  "uncertain": []
+}

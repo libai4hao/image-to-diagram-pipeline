@@ -1,0 +1,196 @@
+# Image-to-Diagram Pipeline
+
+**把截图转成可编辑的流程图 / 思维导图，并导出 Obsidian Canvas 或 Mermaid。**
+
+这是一个通用 Git 项目，不绑定 Spring MVC，也不假设输入一定是线性流程。它把工作拆成独立阶段：
+
+```text
+图片 / 多张重叠截图
+        │
+        ▼
+[可选] 拼接、对齐、去除遮挡
+        │
+        ▼
+视觉模型提取节点、层级、箭头、标签、空间信息
+        │
+        ▼
+统一 graph.json（可人工校对、长期保存）
+        │
+        ├──────────────┐
+        ▼              ▼
+   Obsidian Canvas   Mermaid
+   可自由拖动布局      Markdown 内嵌
+```
+
+## 支持的图类型
+
+| 类型 | 典型输入 | 内部表达 | 输出 |
+|---|---|---|---|
+| `process` 流程图 | Spring MVC 执行流程、审批流程、数据处理链 | 节点 + 有向边 + 边标签 | Canvas、Mermaid `flowchart` |
+| `mindmap` 思维导图 / 学习路线图 | 技术学习路线、知识树、课程大纲 | 根节点 + parent-child 层级 | Canvas、Mermaid `mindmap` |
+| `graph` 通用关系图 | 系统关系、模块依赖、拓扑图 | 节点 + 关系边 | Canvas、Mermaid `flowchart` |
+
+因此，Linux 应用开发学习路线图属于 `mindmap`，不是把每个分支误当成线性流程。
+
+## 本次样例
+
+`samples/linux-roadmap/` 包含两张原始截图、对齐后的合并图、结构化 JSON、Canvas 和 Mermaid 文件。两张截图是同一张导图的平移视图，当前样例使用：
+
+- 第二张相对第一张的偏移：`X=52, Y=207`
+- 从第二张源图 `Y=593` 开始优先覆盖，避开第一张底部的视频字幕/控件
+- 识别后保留九个一级主题：QT、环境搭建、数据结构及算法、基础入门、Linux 网络编程、编程语言、Linux 系统编程、设计模式、Makefile
+
+`samples/spring-mvc/` 则保留上一项需求中的 Spring MVC 线性执行流程，用来验证 `process` 图类型。两个样例共用同一套 schema 和渲染器。
+
+## Windows 11 安装
+
+需要 Python 3.10 或更新版本。
+
+```powershell
+cd image-to-diagram-pipeline
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ".[auto-stitch,dev]"
+```
+
+只用手动偏移拼图，不需要 OpenCV 时可安装：
+
+```powershell
+python -m pip install -e .
+```
+
+## 快速使用
+
+### 1. 拼接重叠截图
+
+手动指定第二张图相对第一张的位置（推荐，确定性更高）：
+
+```powershell
+img2diagram merge `
+  .\samples\linux-roadmap\inputs\Linux学习路线1.PNG `
+  .\samples\linux-roadmap\inputs\Linux学习路线2.PNG `
+  --offset 52,207 `
+  --prefer-second-from-y 593 `
+  --clear-uncovered `
+  --crop-bottom 30 `
+  -o .\build\Linux路线合并图.png
+```
+
+也可以安装 `auto-stitch` 可选依赖后尝试特征点自动对齐：
+
+```powershell
+img2diagram merge image-a.png image-b.png --auto -o merged.png
+```
+
+自动对齐适用于相同缩放、轻微平移且有充足重叠特征的截图；若截图缩放、旋转或压缩差异大，优先手动提供偏移量。
+
+### 2. 图片提取为统一 graph.json
+
+程序通过 OpenAI-compatible 多模态 Chat Completions API 调用视觉模型。可连接云端服务，也可以连接支持视觉输入的本地服务。
+
+PowerShell 环境变量示例（请替换模型名称和端点）：
+
+```powershell
+$env:OPENAI_BASE_URL = "http://localhost:11434/v1"
+$env:OPENAI_API_KEY = "ollama"
+$env:OPENAI_MODEL = "你的视觉模型名称"
+
+img2diagram extract .\build\Linux路线合并图.png `
+  --kind mindmap `
+  --title "Linux应用开发学习路线" `
+  -o .\build\graph.json
+```
+
+要求模型具备图像理解能力。**API 凭据由使用者自行提供；程序不会内置密钥，也不会自动回退到其他云端服务。**
+
+### 3. 从 graph.json 导出格式
+
+```powershell
+# 同时生成 .canvas 和 .md（Mermaid）
+img2diagram render .\build\graph.json --format both --output-dir .\build\rendered
+
+# 只生成 Canvas
+img2diagram render .\build\graph.json --format canvas --output-dir .\build\canvas
+
+# 只生成 Mermaid
+img2diagram render .\build\graph.json --format mermaid --output-dir .\build\mermaid
+```
+
+### 4. 一条命令跑完整流程
+
+```powershell
+img2diagram run `
+  .\samples\linux-roadmap\inputs\Linux学习路线1.PNG `
+  .\samples\linux-roadmap\inputs\Linux学习路线2.PNG `
+  --offset 52,207 `
+  --prefer-second-from-y 593 `
+  --clear-uncovered `
+  --crop-bottom 30 `
+  --kind mindmap `
+  --title "Linux应用开发学习路线" `
+  --format both `
+  --output-dir .\build\linux-roadmap
+```
+
+## 不依赖视觉模型：直接使用本项目的样例
+
+仓库已经附带人工校对过的样例结构，不需要配置 API 即可立即测试导出：
+
+```powershell
+img2diagram render .\samples\linux-roadmap\graph.json --format both --output-dir .\build\linux-roadmap
+img2diagram render .\samples\spring-mvc\graph.json --format both --output-dir .\build\spring-mvc
+```
+
+## Obsidian 使用
+
+- `.canvas`：复制到 Obsidian Vault，双击打开；节点是可编辑文本卡片，可拖动、连线、重新布局。
+- `.md`：Mermaid 代码块可在 Obsidian 中直接预览；更适合放入知识笔记、版本控制和代码评审。
+- `graph.json`：中间标准数据。建议把它当作事实源，人工纠正识别错误后再重新渲染，不要直接把 Canvas/Mermaid 当成唯一源文件。
+
+## 项目结构
+
+```text
+image-to-diagram-pipeline/
+├── src/img2diagram/
+│   ├── cli.py                 # CLI：merge / extract / render / run
+│   ├── schema.py              # graph.json 校验与层级处理
+│   ├── merge.py               # 手动偏移拼图、可选 ORB 自动对齐
+│   ├── extract.py             # OpenAI-compatible 视觉模型提取
+│   ├── render_canvas.py       # Obsidian Canvas 渲染
+│   └── render_mermaid.py      # Mermaid mindmap / flowchart 渲染
+├── samples/
+│   ├── linux-roadmap/         # 本次两张图的合并学习路线图
+│   └── spring-mvc/            # 流程图样例
+├── templates/
+├── docs/
+├── tests/
+├── pyproject.toml
+└── README.md
+```
+
+## 设计原则
+
+1. **图像不等于结构**：合并后的 PNG 只是来源证据；可编辑结果必须来自结构化节点与关系。
+2. **先抽取、后布局**：先保留层级/箭头，再选择 Canvas 或 Mermaid；避免 Mermaid 自动布局强行覆盖原图空间关系。
+3. **两类图走不同语义**：学习路线图用 parent-child；执行流程图用有向边和边标签。
+4. **不确定内容显式标注**：不静默补全模糊文字，保留 `uncertain` 字段供人工复核。
+5. **模型可替换**：只依赖 OpenAI-compatible 多模态接口；本地或云端由使用者配置。
+
+## 当前版本边界
+
+- 目前拼接命令针对两张截图；多于两张时可先逐对合并，后续可扩展成图像集合拼接器。
+- 自动对齐是可选的 ORB 平移/轻微旋转估计，不保证适用于缩放差异很大的截图。
+- 视觉模型提取质量取决于原图清晰度、遮挡、模型能力；生成 `graph.json` 后建议人工校对。
+- Mermaid `mindmap` 适合表达层级，但不能精确固定每个分支的像素坐标；需要空间还原时使用 Canvas。
+- Canvas 初版将每个一级分支渲染为一个可编辑卡片，分支内部以 Markdown 层级列表呈现；`graph.json` 仍保留每个独立子节点，便于后续升级为逐节点布局。
+
+## 测试
+
+```powershell
+python -m pytest
+```
+
+## License
+
+MIT

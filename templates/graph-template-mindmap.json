@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0",
+  "title": "替换为主题名称",
+  "kind": "mindmap",
+  "root": "root",
+  "nodes": [
+    {"id": "root", "label": "主题名称", "parent": null, "order": 0},
+    {"id": "branch-1", "label": "一级主题 A", "parent": "root", "order": 1},
+    {"id": "topic-1", "label": "二级主题 A1", "parent": "branch-1", "order": 1}
+  ],
+  "uncertain": []
+}

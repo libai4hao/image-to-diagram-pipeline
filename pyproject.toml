@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "image-to-diagram-pipeline"
+version = "0.1.0"
+description = "Turn screenshots and images into editable Obsidian Canvas or Mermaid diagrams."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Image-to-Diagram Pipeline Contributors" }]
+dependencies = [
+  "Pillow>=10.0.0",
+  "requests>=2.31.0",
+]
+
+[project.optional-dependencies]
+auto-stitch = ["opencv-python-headless>=4.8.0"]
+dev = ["pytest>=8.0.0", "ruff>=0.5.0"]
+
+[project.scripts]
+img2diagram = "img2diagram.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

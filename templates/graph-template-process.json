@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0",
+  "title": "替换为流程名称",
+  "kind": "process",
+  "direction": "LR",
+  "nodes": [
+    {"id": "start", "label": "开始", "shape": "pill"},
+    {"id": "step-1", "label": "处理步骤"},
+    {"id": "end", "label": "结束", "shape": "pill"}
+  ],
+  "edges": [
+    {"from": "start", "to": "step-1", "label": "开始执行"},
+    {"from": "step-1", "to": "end", "label": "完成"}
+  ],
+  "uncertain": []
+}
