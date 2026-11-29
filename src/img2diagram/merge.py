@@ -84,10 +84,17 @@ def estimate_translation(image_a: Path, image_b: Path) -> tuple[int, int]:
 
     _preflight_image(image_a)
     _preflight_image(image_b)
-    a = cv2.imread(str(image_a), cv2.IMREAD_GRAYSCALE)
-    b = cv2.imread(str(image_b), cv2.IMREAD_GRAYSCALE)
+
+    def read_gray(path: Path) -> Any:
+        # cv2.imread 在 Windows 上按本地代码页打开文件，中文/日文等非 ASCII
+        # 路径会静默返回 None；先自己读字节再 imdecode 可以绕开文件名编码。
+        buffer = np.fromfile(str(path), dtype=np.uint8)
+        return cv2.imdecode(buffer, cv2.IMREAD_GRAYSCALE)
+
+    a = read_gray(image_a)
+    b = read_gray(image_b)
     if a is None or b is None:
-        raise ValueError("Could not read one of the input images")
+        raise ValueError("Could not decode one of the input images")
 
     detector = cv2.ORB_create(nfeatures=12000, scaleFactor=1.2, nlevels=8)
     key_a, desc_a = detector.detectAndCompute(a, None)

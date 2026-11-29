@@ -15,6 +15,7 @@
 - **原子写入**：新增 `fsutil.write_text_atomic()`（同目录临时文件 + `os.replace`），`.canvas` / `.md` / `graph.json` / `batch-report.json` 全部改走它；中断不再留下半截文件。Windows 上并发写同一路径会触发 `WinError 5`，用短暂退避重试吸收（并发渲染同一输出目录是正常用法）。
 - **抽取可观测性**：`extract.py` 补 `logging`（起止耗时、端点、模型、图片像素、HTTP 状态、重试）；重试改为「剩余预算不足 2s 就不再重试」，直接返回首次的解析错误并说明预算耗尽，而不是再发一次注定超时的请求；单次请求的 `timeout` 也收敛到剩余预算内。
 - **格式化**：全库跑 `ruff format`（30 个文件重排，含 Markdown 内嵌 Python 示例），CI 增加 `ruff format --check`。测试总数 239 → 245。
+- **非 ASCII 路径下的自动对齐**：`estimate_translation` 用 `cv2.imread` 读图，而 Windows 的该函数按本地代码页打开文件，中文路径会静默返回 `None`，最终报「Could not read one of the input images」——可本仓库的样例文件名本身就是 `Linux学习路线1.PNG`。改为 `np.fromfile` + `cv2.imdecode` 后，两张样例截图可直接自动对齐（实测 `(53, 208)`）。新增 2 条回归用例，CI 的安装目标补上 `auto-stitch`，让这段此前永远被 skip 的分支真正跑起来。测试总数 245 → 247。
 
 ## 0.5.1 - Capability Matrix, Single-Flight & Sample Coverage
 
