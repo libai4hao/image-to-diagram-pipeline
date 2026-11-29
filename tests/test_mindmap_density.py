@@ -100,6 +100,11 @@ def test_mermaid_matrix_item_description_is_rendered():
         ],
     }
     assert "条目说明" in render_mermaid(graph)
+    # Canvas 也不静默丢弃条目描述：输出为缩进子项
+    from img2diagram.render_canvas import render_canvas
+
+    texts = [n["text"] for n in render_canvas(graph)["nodes"]]
+    assert any("条目说明" in text for text in texts)
 
 
 def test_render_graph_collects_renderer_warnings():

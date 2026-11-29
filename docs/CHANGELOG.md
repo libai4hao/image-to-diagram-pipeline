@@ -6,7 +6,7 @@
 
 - **导图布局（#6）**：compass 预设改为相对根节点盒推导，显式根坐标不再与回退环中心漂移；一级分支 >9 时切换到 balanced 双列贪心堆叠（按度量高度分左右、根居中），任意分支数不碰撞。≤9 分支观感与旧样例一致。
 - **卡片粒度（#8）**：新增 `LayoutOptions.density`（`branch` 默认 / `node` / `hybrid`）与 `hybrid_depth`，不进 graph schema。`node` 用简化 Reingold–Tilford 块树给每个节点独立成卡（子树高度由共享度量得出，O(n)）；`hybrid` 深度 ≤k 独立成卡、更深的折叠进父卡片列表。0.5.0 默认仍为 `branch`。
-- **格式能力降级（#9）**：Mermaid 不再静默丢 description。mindmap 把描述输出为「备注：」子叶子；flowchart 与 matrix 条目把描述以 `<br/>` 追加进标签，超过 160 字截断并告警。所有截断经 `render_graph(..., warnings=...)` / `PipelineResult.warnings` 上报。Canvas 侧本就保留描述，不变。
+- **格式能力降级（#9）**：Mermaid 不再静默丢 description。mindmap 把描述输出为「备注：」子叶子；flowchart 与 matrix 条目把描述以 `<br/>` 追加进标签，超过 160 字截断并告警。所有截断经 `render_graph(..., warnings=...)` / `PipelineResult.warnings` 上报。Canvas 节点级描述本就保留，矩阵条目描述自本版起也输出为缩进子项；HTTP `/v1/diagrams/render` 同时返回渲染告警。
 - **请求一致性 reconcile（#10）**：extract 之后、validate 之前新增 `reconcile()`。`kind`/`matrix_type` 为硬约束（不一致报错）；`title`/`direction` 为软约束（覆盖并告警「标题已按请求覆盖」）；mindmap 同级 `order` 缺失按输入顺序补齐、重复告警。不触发付费重试。
 - **配置统一（#12）**：`PipelineConfig.from_sources()` 与 `config.resolve()` 按 显式 > CLI > `IMG2DIAGRAM_*` > `OPENAI_*` > 配置文件 > 默认 的优先级合并；配置文件用 TOML（Python 3.10 经 `tomli` 条件依赖）或 JSON，且只允许 `api_key_env` 指向环境变量、不存明文密钥。CLI 补 `--config/--base-url/--model/--timeout/--no-verify-tls/--show-config`（密钥脱敏打印来源）。
 - **注册表实例化（#14）**：`RendererRegistry` 带 `child()` 继承与 `freeze()` 快照；`DiagramPipeline(registry=...)` 注入；HTTP 启动时冻结子副本，并发请求不受动态增删影响。entry points（`img2diagram.renderers`）惰性加载，单个插件失败只记入 `load_errors`、被请求时才报错，其余格式不受影响。模块级 `register_renderer` 等转调 `DEFAULT_REGISTRY`，签名不变。

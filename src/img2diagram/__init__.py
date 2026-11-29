@@ -3,6 +3,7 @@
 from .layout import Box, DiagramLayout, EdgePlan, LayoutOptions, layout
 from .pipeline import (
     DiagramPipeline,
+    ExtractionBusy,
     ExtractionError,
     ExtractionTimeout,
     InputError,
@@ -33,6 +34,7 @@ __all__ = [
     "DiagramLayout",
     "DiagramPipeline",
     "EdgePlan",
+    "ExtractionBusy",
     "ExtractionError",
     "ExtractionTimeout",
     "GraphValidationError",

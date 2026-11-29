@@ -159,6 +159,7 @@ img2diagram render .\samples\swot-flat-management\graph.json --format both --out
 image-to-diagram-pipeline/
 ├── src/img2diagram/
 │   ├── cli.py                 # CLI：merge / extract / render / run
+│   ├── __main__.py            # python -m img2diagram 入口
 │   ├── schema.py              # graph.json 校验、层级处理与图层警告
 │   ├── layout/                # 布局契约与规划器（分层 / 网格 / 罗盘 / 象限）
 │   ├── merge.py               # 手动偏移拼图、可选 ORB 自动对齐
@@ -203,7 +204,7 @@ image-to-diagram-pipeline/
 - 视觉模型提取质量取决于原图清晰度、遮挡、模型能力；生成 `graph.json` 后建议人工校对。
 - Mermaid `mindmap` 适合表达层级，但不能精确固定每个分支的像素坐标；需要空间还原时使用 Canvas。
 - `matrix` 当前支持标准 2×2 四象限布局；SWOT 会校验四个象限位置完整且不重复。更复杂的 N×M 矩阵可在后续扩展 schema。
-- Canvas 初版将每个一级分支渲染为一个可编辑卡片，分支内部以 Markdown 层级列表呈现；`graph.json` 仍保留每个独立子节点，便于后续升级为逐节点布局。
+- Canvas 默认把每个一级分支渲染为一个可编辑卡片，分支内部以 Markdown 层级列表呈现；`graph.json` 始终保留每个独立子节点。需要逐节点卡片时用 `LayoutOptions(density="node")`（每个节点一张卡、父子连边），`density="hybrid"` 则只把深度 ≤ `hybrid_depth` 的节点独立成卡、更深的折叠进父卡片。
 
 ## 测试
 

@@ -83,6 +83,9 @@ def render_canvas(
             for item in quadrant["items"]:
                 label = item if isinstance(item, str) else item["label"]
                 items.append(f"- {_html_text(label)}")
+                if isinstance(item, dict) and item.get("description"):
+                    # Canvas keeps descriptions that Mermaid can only inline.
+                    items.append(f"  - {_html_text(item['description'])}")
             header_color = safe_hex_color(quadrant.get("color"), "#333333")
             text = (
                 f'<span style="color:{header_color}"><strong>{_html_text(quadrant["label"])}</strong></span>'

@@ -44,11 +44,65 @@ def test_documents_do_not_reference_stale_versions():
 def test_readme_project_structure_lists_existing_modules():
     content = _text("README.md")
     missing = [
-        name for name in re.findall(r"├── (\w+\.py)", content)
+        name for name in re.findall(r"[├└]── (\w+\.py)", content)
         if not (SRC / name).is_file()
     ]
     assert missing == []
     assert (SRC / "schemas" / "graph.schema.json").is_file()
+
+
+def test_every_module_and_package_is_listed_in_readme():
+    content = _text("README.md")
+    listed = set(re.findall(r"[├└]── (\w+\.py)", content))
+    listed |= {f"{name}/" for name in re.findall(r"[├└]── (\w+)/", content)}
+    modules = {p.name for p in SRC.glob("*.py") if p.name != "__init__.py"}
+    packages = {p.name + "/" for p in SRC.iterdir() if p.is_dir()}
+    assert modules - listed == set()
+    assert packages - listed == set()
+
+
+def test_documented_env_vars_exist_in_code():
+    blob = "".join(path.read_text(encoding="utf-8") for path in SRC.rglob("*.py"))
+    docs = "".join(_text(rel) for rel in ("README.md", "docs/API.md", "docs/INTEGRATION.md"))
+    code_vars = set(re.findall(r'"(IMG2DIAGRAM_[A-Z_]+|OPENAI_[A-Z_]+)"', blob))
+    documented = set(re.findall(r"(IMG2DIAGRAM_[A-Z_]+|OPENAI_[A-Z_]+)", docs))
+    assert code_vars - documented == set()
+    assert documented - code_vars == set()
+
+
+def test_documented_user_facing_layout_options_exist():
+    api = _text("docs/API.md")
+    import dataclasses
+
+    from img2diagram.layout import LayoutOptions
+
+    names = {f.name for f in dataclasses.fields(LayoutOptions)}
+    documented = set(re.findall(r"`(\w+)`", api))
+    # 用户可见选项必须写明；纯几何常量允许只作整体说明
+    user_facing = {"fit", "coordinates", "density", "hybrid_depth", "align",
+                   "crossing_min", "cycle_backedge_ratio", "max_side_edges",
+                   "vary_parallel_edges", "long_edge_channels", "text_scale"}
+    assert user_facing - names == set()
+    assert user_facing - documented == set()
+
+
+def test_documented_cli_flags_are_registered():
+    parser = build_parser()
+    registered = set()
+    stack = [parser]
+    while stack:
+        current = stack.pop()
+        for action in current._actions:
+            registered.update(action.option_strings)
+            choices = getattr(action, "choices", None)
+            if isinstance(choices, dict):
+                stack.extend(p for p in choices.values() if hasattr(p, "_actions"))
+    documented = set()
+    for rel in ("README.md", "docs/API.md", "GIT-QUICKSTART.md", "docs/INTEGRATION.md"):
+        for line in _text(rel).splitlines():
+            if "img2diagram " in line:
+                documented.update(re.findall(r"--[a-z][a-z0-9\-]+", line))
+    assert documented - registered == set()
 
 
 def test_readme_branch_list_matches_sample_graph():

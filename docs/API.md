@@ -74,18 +74,29 @@ print(plan.warnings)      # 布局层自己产出的降级说明
 artifacts = render_graph(graph, ("canvas",), layout_options=LayoutOptions.compat())
 ```
 
-`DiagramLayout` 字段：`kind`、`strategy`、`boxes`（node/quadrant id → `Box`）、`edges`（`EdgePlan`，含 `from_side`/`to_side`）、`bounds`、`warnings`。`render_graph` 对每份 graph 只算一次布局，共享给所有需要布局的渲染器。
+`DiagramLayout` 字段：`kind`、`strategy`、`boxes`（node/quadrant id → `Box`）、`edges`（`EdgePlan`，含 `from_side`/`to_side`，mindmap 树边另带 `from_id`/`to_id`）、`bounds`、`warnings`、`density`，以及分层专用的 `levels`（node → 层号）、`direction`（LR/RL/TB/BT）、`back_edges`（被当作回边绘制的边下标集合）。`render_graph` 对每份 graph 只算一次布局，共享给所有需要布局的渲染器。
 
 关键 `LayoutOptions`：
 
 - `fit`：`grow`（默认，高度 = max(显式 height, 文本度量高度)）或 `strict`（严格用显式尺寸，溢出只告警）。
 - `coordinates`：`auto`（默认，无坐标自动 / 全坐标 manual / 部分 pinned）、`manual`、`pinned`（显式节点固定为障碍，其余沿交叉轴避让）、`strict`（部分坐标抛 `GraphValidationError`）。
+- `density`：导图卡片粒度，`branch`（默认，一级分支一张卡）、`node`（每节点一张卡，父子连边）、`hybrid`（深度 ≤ `hybrid_depth` 独立成卡，更深折叠进父卡片）。
 - `align` / `crossing_min`：层内对齐与交叉最小化，默认居中 + 开启。
 - `cycle_backedge_ratio`：回边占比超过该阈值（默认 0.3）退回网格，否则分层 + 回边回路。
 - `max_side_edges` / `vary_parallel_edges` / `long_edge_channels`：边侧分摊、平行边旋转、长边通道占位。
 - `text_scale`：文本度量安全系数的微调倍率。
 
+其余为几何常量（`origin`、`gutter_main`/`gutter_cross`、`grid_gutter`、`node_size`、`matrix_origin`/`matrix_gutter`/`matrix_size`、`channel_width`、`max_crossing_nodes`、`mindmap_branch_width`/`mindmap_gutter`/`mindmap_hgap`），默认值经样例校准，一般无需调整。
+
 `LayoutOptions.compat()` 复现 0.4 之前的旧版几何（start 对齐、关闭交叉最小化与边侧分摊、环图全退网格），用于需要与旧输出逐字节一致的场景。文本度量默认用启发式 `HeuristicMeasurer`；可选 `FontMeasurer(font_path)` 用 Pillow 精确度量，布局与渲染共用同一实例。旧 `LayoutPlan` / `plan_positions` 仍可用，但会发出 `DeprecationWarning`。
+
+## 提取结果与请求意图的一致性（reconcile）
+
+提取之后、校验之前会执行一次 `reconcile()`，把请求里明确给出的信息与模型返回对齐，规则固定：
+
+- 硬约束：`kind`、`matrix_type` 不一致直接报错（不静默改类型，也不额外付费重试）。
+- 软约束：`title` 用户显式给出时覆盖模型结果并告警「标题已按请求覆盖」；`direction` 请求指定则覆盖；mindmap 同级 `order` 缺失按输入顺序补齐、重复则告警。
+- 仅 JSON 解析失败沿用一次更严格提示词的重试，其余情况不重试。
 
 ## 配置、缓存与并发（0.5.0）
 
@@ -102,9 +113,13 @@ config, provenance = PipelineConfig.from_sources(
 
 配置文件支持 TOML（Python 3.10 需 `tomli`，已作条件依赖）或 JSON；文件中不存明文密钥，只用 `api_key_env` 指向环境变量名。CLI 提供 `--config / --base-url / --model / --timeout / --no-verify-tls / --show-config`，`--show-config` 打印各项取值来源（密钥脱敏）。
 
-缓存只存通过校验的 graph JSON，键为 sha256(图片字节 + 规范化参数)，参数包含系统提示词哈希，因此升级提示词不会命中旧结果；渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。
+缓存只存通过校验的 graph JSON，键为 sha256(图片字节 + 规范化参数)，参数包含系统提示词哈希，因此升级提示词不会命中旧结果；渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 `~/.cache/img2diagram`，可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。
 
-并发护栏：进程内信号量限制同时上游调用数（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2），排队超时返回 503 + `Retry-After`；单次请求最多 4 张图、总像素上限 40MP、长边超过 2048 先缩放再发送、上游 `max_tokens` 上限 8192。注册表为实例（`RendererRegistry.child()/freeze()`），HTTP 启动时冻结快照；entry-point 插件惰性加载，失败隔离到 `load_errors`。
+并发护栏：进程内信号量限制同时上游调用数（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2），排队上限由 `IMG2DIAGRAM_QUEUE_TIMEOUT`（默认 30s）控制，超时返回 503 + `Retry-After`；单次请求最多 4 张图、总像素上限 40MP、长边超过 2048 先缩放再发送、上游 `max_tokens` 上限 8192。
+
+注册表：`RendererRegistry` 为实例（`child()` 继承、`freeze()` 冻结快照），HTTP 启动时冻结子副本。`RendererSpec` 字段为 `name`、`extension`、`render`、`builtin`、`wants_layout`（`True` 时以 `render(graph, layout)` 调用）、`accepts_warnings`（`True` 时以 `render(graph, warnings=list)` 调用）。entry-point 插件（组名 `img2diagram.renderers`）惰性加载，单个插件失败只记入 `load_errors`，在被请求时才报错，其余格式不受影响。模块级的 `register_renderer` / `unregister_renderer` / `list_renderers` 是进程级便利接口，转调 `DEFAULT_REGISTRY`，签名与行为不变；需要隔离的服务应自己持有 `RendererRegistry` 实例。
+
+环境变量在进程内首次读取后缓存（`IMG2DIAGRAM_MAX_CONCURRENCY`、`IMG2DIAGRAM_QUEUE_TIMEOUT` 在导入时读取），改值需要重启进程。
 
 ## 命令行：作为现有任务的子进程
 

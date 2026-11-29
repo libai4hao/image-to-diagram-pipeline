@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .extract import ExtractBusy
 from .pipeline import (
     DiagramPipeline,
     ExtractionBusy,
@@ -78,8 +77,15 @@ def create_app(
         graph = payload.get("graph")
         formats = payload.get("formats", ["canvas", "mermaid"])
         try:
-            artifacts = render_graph(graph, formats)
-            return {"graph": graph, "artifacts": artifacts, "warnings": collect_warnings(graph)}
+            render_warnings: list[str] = []
+            artifacts = render_graph(
+                graph, formats, warnings=render_warnings, registry=engine.registry
+            )
+            return {
+                "graph": graph,
+                "artifacts": artifacts,
+                "warnings": collect_warnings(graph) + render_warnings,
+            }
         except Exception as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -135,10 +141,6 @@ def create_app(
             raise
         except ExtractionTimeout as exc:
             raise HTTPException(status_code=504, detail=str(exc)) from exc
-        except ExtractBusy as exc:
-            return JSONResponse(
-                status_code=503, content={"detail": str(exc)}, headers={"Retry-After": "5"}
-            )
         except ExtractionBusy as exc:
             return JSONResponse(
                 status_code=503, content={"detail": str(exc)}, headers={"Retry-After": "5"}

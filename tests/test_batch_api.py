@@ -131,3 +131,35 @@ def test_http_convert_maps_upstream_failure_to_502():
         files={"files": ("roadmap.png", b"test-upload", "image/png")},
     )
     assert response.status_code == 502
+
+
+def test_http_render_reports_mermaid_truncation_warning():
+    graph = {
+        "schema_version": "1.0",
+        "title": "trunc",
+        "kind": "process",
+        "nodes": [{"id": "a", "label": "A", "description": "长" * 300}],
+        "edges": [],
+    }
+    client = TestClient(create_app())
+    response = client.post("/v1/diagrams/render", json={"graph": graph, "formats": ["mermaid"]})
+    assert response.status_code == 200
+    # 文档承诺所有截断都进 warnings：HTTP 适配器不能把渲染告警丢掉
+    assert any("截断" in item for item in response.json()["warnings"])
+
+
+def test_http_convert_maps_saturated_upstream_to_503():
+    from img2diagram import ExtractionBusy
+
+    class BusyPipeline(DiagramPipeline):
+        def extract(self, images, *, title=None, kind="auto"):
+            raise ExtractionBusy("concurrency limit reached")
+
+    client = TestClient(create_app(BusyPipeline()))
+    response = client.post(
+        "/v1/diagrams/convert",
+        data={"formats": "mermaid"},
+        files={"files": ("roadmap.png", b"test-upload", "image/png")},
+    )
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "5"
