@@ -111,11 +111,11 @@ def test_pipeline_run_can_merge_overlapping_screenshots_before_extract(tmp_path,
 
 def test_version_matches_pyproject():
     """包内 __version__ 与 pyproject 的 version 必须一致，避免发布漂移。"""
-    import tomllib
-
     import img2diagram
+    from img2diagram.config import load_config_file
 
-    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    # 用包内 loader 而不是 tomllib：Python 3.10 没有 tomllib
+    pyproject = load_config_file(ROOT / "pyproject.toml")
     assert img2diagram.__version__ == pyproject["project"]["version"]
 
 
