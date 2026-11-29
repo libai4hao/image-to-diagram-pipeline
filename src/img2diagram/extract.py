@@ -6,8 +6,9 @@ import base64
 import json
 import mimetypes
 import os
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from PIL import Image, UnidentifiedImageError
 

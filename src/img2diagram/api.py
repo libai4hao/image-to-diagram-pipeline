@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from . import __version__
 from .pipeline import DiagramPipeline, PipelineConfig, PipelineError, render_graph
 
 
@@ -23,14 +24,16 @@ def create_app(
     require an Authorization: Bearer <token> header. /health remains public.
     """
     try:
-        from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Request
+        from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
         from starlette.responses import JSONResponse
     except ImportError as exc:  # pragma: no cover - depends on optional extra
         raise RuntimeError("HTTP API requires the optional dependency: pip install .[api]") from exc
 
     engine = pipeline or DiagramPipeline(PipelineConfig())
     expected_token = service_token or os.getenv("IMG2DIAGRAM_SERVICE_TOKEN")
-    app = FastAPI(title="Image-to-Diagram Pipeline API", version="0.3.0")
+    app = FastAPI(title="Image-to-Diagram Pipeline API", version=__version__)
+    # FastAPI 在路由注册时解析默认值；把 File(...) 提出参数默认位置，避免每次 import 都构造一次
+    required_files = File(...)
 
     @app.middleware("http")
     async def optional_bearer_auth(request: Request, call_next):
@@ -57,7 +60,7 @@ def create_app(
 
     @app.post("/v1/diagrams/convert")
     async def convert_endpoint(
-        files: list[UploadFile] = File(...),
+        files: list[UploadFile] = required_files,
         title: str | None = Form(default=None),
         kind: str = Form(default="auto"),
         formats: str = Form(default="canvas,mermaid"),

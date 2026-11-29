@@ -11,7 +11,7 @@ from .schema import child_map, validate_graph
 
 
 def _id(prefix: str, value: str) -> str:
-    digest = hashlib.sha1(f"{prefix}:{value}".encode("utf-8")).hexdigest()[:12]
+    digest = hashlib.sha1(f"{prefix}:{value}".encode()).hexdigest()[:12]
     return f"{prefix}-{digest}"
 
 
@@ -161,10 +161,9 @@ def render_canvas(graph: dict[str, Any]) -> dict[str, Any]:
             levels.setdefault(node["id"], 0)
         # A graph made entirely of cycles has no topological roots. In that
         # case, use a simple row/column fallback rather than stacking nodes.
-        if graph["nodes"] and all("x" not in n and "y" not in n for n in graph["nodes"]):
-            if not queue:
-                for index, node in enumerate(graph["nodes"]):
-                    levels[node["id"]] = index
+        if graph["nodes"] and all("x" not in n and "y" not in n for n in graph["nodes"]) and not queue:
+            for index, node in enumerate(graph["nodes"]):
+                levels[node["id"]] = index
         columns: dict[int, list[dict[str, Any]]] = {}
         for node in graph["nodes"]:
             columns.setdefault(levels[node["id"]], []).append(node)

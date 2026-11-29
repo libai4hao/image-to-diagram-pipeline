@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional, Tuple
 
 from PIL import Image
 
 
-def estimate_translation(image_a: Path, image_b: Path) -> Tuple[int, int]:
+def estimate_translation(image_a: Path, image_b: Path) -> tuple[int, int]:
     """Estimate where image_b should be placed relative to image_a.
 
     Requires the optional OpenCV dependency. ORB + RANSAC works best when the
@@ -72,12 +71,12 @@ def merge_pair(
     image_a: Path,
     image_b: Path,
     output: Path,
-    offset: Optional[Tuple[int, int]] = None,
-    prefer_second_from_y: Optional[int] = None,
-    background: Optional[Tuple[int, int, int]] = None,
+    offset: tuple[int, int] | None = None,
+    prefer_second_from_y: int | None = None,
+    background: tuple[int, int, int] | None = None,
     clear_uncovered: bool = False,
     crop_bottom: int = 0,
-) -> Tuple[int, int]:
+) -> tuple[int, int]:
     """Place image_b over image_a after translation and save the combined canvas.
 
     offset means: top-left of B relative to top-left of A. Positive y moves B

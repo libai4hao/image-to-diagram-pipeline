@@ -83,7 +83,7 @@ def run_manifest(
                 "merged_image": result.merged_image,
                 "warnings": result.warnings,
             })
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 单个 job 失败要记进报告并继续跑下一个任务
             results.append({"id": job_id, "status": "error", "error": str(exc)})
             if not continue_on_error:
                 break

@@ -8,12 +8,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .batch import run_manifest
 from .extract import extract_graph
 from .merge import merge_pair
 from .render_canvas import dumps_canvas
 from .render_mermaid import render_mermaid
 from .schema import validate_graph
-from .batch import run_manifest
 
 
 def _parse_offset(raw: str) -> tuple[int, int]:
@@ -152,9 +152,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "serve":
             try:
-                import uvicorn
                 import fastapi  # noqa: F401 - verify optional API dependency before starting
                 import multipart  # noqa: F401 - FastAPI's multipart upload parser
+                import uvicorn
             except ImportError as exc:
                 raise RuntimeError("HTTP API requires: pip install -e .[api]") from exc
             uvicorn.run(
@@ -190,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
             for path in _write_render(graph, args.format, args.output_dir):
                 print(path)
             return 0
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - CLI 顶层边界：任何异常都转成退出码 2，不吞栈外错误信息
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     return 1

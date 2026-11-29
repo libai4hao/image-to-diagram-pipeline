@@ -7,8 +7,9 @@ startup, before calling ``render_graph``.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 from .render_canvas import dumps_canvas
 from .render_mermaid import render_mermaid

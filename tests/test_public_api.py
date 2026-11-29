@@ -108,3 +108,12 @@ def test_pipeline_run_can_merge_overlapping_screenshots_before_extract(tmp_path,
     assert result.merge_offset == (52, 207)
     assert result.merged_image is not None and Path(result.merged_image).is_file()
     assert result.graph_path is not None and Path(result.graph_path).is_file()
+
+def test_version_matches_pyproject():
+    """包内 __version__ 与 pyproject 的 version 必须一致，避免发布漂移。"""
+    import tomllib
+
+    import img2diagram
+
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert img2diagram.__version__ == pyproject["project"]["version"]
