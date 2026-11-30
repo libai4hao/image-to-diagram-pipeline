@@ -34,8 +34,9 @@ from .fsutil import write_text_atomic
 from .layout import DiagramLayout, LayoutOptions, layout
 from .layout.measure import TextMeasurer
 from .merge import merge_pair
+from .model import Graph
 from .registry import DEFAULT_REGISTRY, RendererRegistry
-from .schema import DIRECTIONS, MATRIX_TYPES, validate_graph
+from .schema import DIRECTIONS, MATRIX_TYPES, GraphValidationError, validate_graph
 
 SUPPORTED_KINDS = frozenset({"auto", "mindmap", "process", "graph", "matrix"})
 
@@ -204,7 +205,7 @@ def collect_warnings(
 
 
 def reconcile(
-    graph: dict[str, Any],
+    graph: Graph | Mapping[str, Any],
     *,
     title: str | None = None,
     kind: str = "auto",
@@ -216,8 +217,14 @@ def reconcile(
     Hard constraints (``kind``, ``matrix_type``) raise on mismatch; soft
     constraints (``title``, ``direction``, sibling ``order``) are overwritten or
     filled in and reported, never silently. No paid retry is triggered here.
+
+    This runs on the model's raw output, so it deliberately skips validation and
+    returns a plain dict — :class:`Extraction` validates the adjusted document
+    once, when it is wrapped into a :class:`Graph`. The input is never mutated:
+    a copy is returned, so callers can keep sharing a graph (the cache does).
     """
     warnings: list[str] = []
+    graph = graph.to_dict() if isinstance(graph, Graph) else copy.deepcopy(dict(graph))
     if kind != "auto" and graph.get("kind") != kind:
         raise RenderingError(f"Vision model returned kind {graph.get('kind')!r}, but {kind!r} was requested.")
     if matrix_type and graph.get("matrix_type") != matrix_type:
@@ -265,10 +272,10 @@ def load_graph(path: str | Path) -> dict[str, Any]:
         raise RenderingError(str(exc)) from exc
 
 
-def save_graph(graph: Mapping[str, Any], path: str | Path) -> Path:
+def save_graph(graph: Graph | Mapping[str, Any], path: str | Path) -> Path:
     """Validate and write the canonical graph JSON document."""
     try:
-        validated = validate_graph(dict(graph))
+        validated = Graph.coerce(graph).to_dict()
     except (ValueError, TypeError) as exc:
         raise RenderingError(str(exc)) from exc
     destination = Path(path)
@@ -280,7 +287,7 @@ def save_graph(graph: Mapping[str, Any], path: str | Path) -> Path:
 
 
 def render_graph(
-    graph: Mapping[str, Any],
+    graph: Graph | Mapping[str, Any],
     formats: str | Iterable[str] = ("canvas", "mermaid"),
     *,
     layout_options: LayoutOptions | Mapping[str, Any] | None = None,
@@ -290,6 +297,9 @@ def render_graph(
     plan: DiagramLayout | None = None,
 ) -> dict[str, str]:
     """Render a graph into in-memory artifacts without touching the filesystem.
+
+    ``graph`` may be a :class:`Graph` (already validated) or the raw JSON dict;
+    the dict form is validated here, exactly once.
 
     The layout is computed once per graph and shared by every renderer that
     declares ``wants_layout``; legacy single-argument renderers are unaffected.
@@ -301,7 +311,7 @@ def render_graph(
     selected = normalise_formats(formats, registry)
     registry = registry or DEFAULT_REGISTRY
     try:
-        validated = validate_graph(dict(graph))
+        validated = Graph.coerce(graph)
         specs = [registry.get(artifact_format) for artifact_format in selected]
         needs_layout = any(spec.wants_layout for spec in specs)
         if needs_layout:
@@ -364,11 +374,23 @@ class ExtractRequest:
 
 @dataclass
 class Extraction:
-    """Outcome of one extraction, whether paid now or served from the cache."""
+    """Outcome of one extraction, whether paid now or served from the cache.
 
-    graph: dict[str, Any]
+    ``graph`` is always a validated :class:`Graph`: a custom extractor may hand
+    in the raw dict, but it is validated (once) here, so nothing downstream has
+    to check the document again.
+    """
+
+    graph: Graph
     warnings: list[str] = field(default_factory=list)
     cached: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.graph, Graph):
+            try:
+                object.__setattr__(self, "graph", Graph.from_dict(self.graph))
+            except GraphValidationError as exc:
+                raise ExtractionError(str(exc)) from exc
 
 
 @runtime_checkable
@@ -447,10 +469,8 @@ class VisionExtractor:
             direction=request.direction,
             matrix_type=request.matrix_type,
         )
-        try:
-            return Extraction(validate_graph(graph), warnings)
-        except (TypeError, ValueError) as exc:
-            raise ExtractionError(str(exc)) from exc
+        # Extraction validates the reconciled document exactly once.
+        return Extraction(graph, warnings)
 
 
 class CachingExtractor:
@@ -525,7 +545,7 @@ class CachingExtractor:
         return self._store(key, self.inner.extract(request))
 
     def _store(self, key: str, result: Extraction) -> Extraction:
-        self.cache.put(key, result.graph)
+        self.cache.put(key, result.graph.to_dict())
         return result
 
     def _read(self, key: str, request: ExtractRequest) -> Extraction | None:
@@ -533,23 +553,19 @@ class CachingExtractor:
         if graph is None:
             return None
         try:
-            validate_graph(graph)
-        except (TypeError, ValueError):
+            # Aligning with this request parses the document once; a corrupt
+            # entry raises here and counts as a miss instead of failing forever.
+            restored, warnings = reconcile(
+                graph,
+                title=request.title,
+                kind=request.kind,
+                direction=request.direction,
+                matrix_type=request.matrix_type,
+            )
+            return Extraction(restored, warnings, cached=True)
+        except (ExtractionError, ValueError, TypeError):
             logger.warning("ignoring invalid cache entry %s…", key[:12])
             return None
-        # The cached dict is shared with the cache, and reconcile() mutates in
-        # place: copy before aligning it with this request.
-        restored, warnings = reconcile(
-            copy.deepcopy(graph),
-            title=request.title,
-            kind=request.kind,
-            direction=request.direction,
-            matrix_type=request.matrix_type,
-        )
-        try:
-            return Extraction(validate_graph(restored), warnings, cached=True)
-        except (TypeError, ValueError) as exc:
-            raise RenderingError(str(exc)) from exc
 
 
 def _layout_options(value: LayoutOptions | Mapping[str, Any] | None) -> LayoutOptions | None:
@@ -602,8 +618,12 @@ class DiagramPipeline:
         matrix_type: str | None = None,
         warnings: list[str] | None = None,
         slot_wait: float | None = None,
-    ) -> dict[str, Any]:
+    ) -> Graph:
         """One-shot extraction that bypasses the cache (``run`` adds caching on top).
+
+        Returns a validated :class:`Graph`; it still behaves like the JSON
+        mapping (``graph["title"]``, ``dict(graph)``) and ``graph.to_dict()``
+        gives a plain document to serialise.
 
         ``slot_wait=0`` fails fast with :class:`ExtractionBusy` instead of
         queueing for an upstream slot — what the HTTP adapter uses.
@@ -624,7 +644,7 @@ class DiagramPipeline:
 
     def render(
         self,
-        graph: Mapping[str, Any],
+        graph: Graph | Mapping[str, Any],
         *,
         formats: str | Iterable[str] = ("canvas", "mermaid"),
         output_dir: str | Path | None = None,
@@ -637,11 +657,15 @@ class DiagramPipeline:
         render_warnings: list[str] = []
         plan: DiagramLayout | None = None
         try:
+            # Validate and parse once: a Graph is already trusted, so nothing
+            # downstream validates again. Both the plan and the renderers below
+            # consume this single parsed instance.
+            graph = Graph.coerce(graph)
             # Plan the geometry once and hand the same plan to the renderers and
             # to collect_warnings(); re-planning here used to double the cost of
             # every render and throw one of the two results away.
             if any(self.registry.get(name).wants_layout for name in selected):
-                plan = layout(validate_graph(dict(graph)), layout_options, measurer)
+                plan = layout(graph, layout_options, measurer)
             artifacts = render_graph(
                 graph,
                 selected,
@@ -659,7 +683,7 @@ class DiagramPipeline:
         if output_dir is not None:
             destination = Path(output_dir)
             try:
-                name = _slug(basename or str(graph.get("title", "diagram")))
+                name = _slug(basename or graph.title)
                 for artifact_format, content in artifacts.items():
                     extension = self.registry.get(artifact_format).extension
                     path = write_text_atomic(destination / f"{name}{extension}", content)
@@ -667,7 +691,7 @@ class DiagramPipeline:
             except OSError as exc:
                 raise RenderingError(f"Unable to write rendered artifacts to '{destination}': {exc}") from exc
         return PipelineResult(
-            graph=dict(graph),
+            graph=graph.to_dict(),
             artifacts=artifacts,
             output_paths=paths,
             warnings=collect_warnings(graph, plan=plan, with_layout=plan is not None) + render_warnings,

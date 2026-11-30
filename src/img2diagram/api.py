@@ -232,7 +232,8 @@ def create_app(
                     partial(engine.render, graph, formats=selected, layout_options=layout_options)
                 )
                 return {
-                    "graph": graph,
+                    # Subclasses may still return a plain dict from extract().
+                    "graph": graph.to_dict() if hasattr(graph, "to_dict") else graph,
                     "artifacts": rendered.artifacts,
                     "warnings": rendered.warnings,
                 }

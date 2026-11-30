@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import html
 import re
+from collections.abc import Mapping
 from typing import Any
 
-from .schema import child_map, safe_hex_color, validate_graph
+from .model import Graph
+from .schema import child_map, safe_hex_color
 
 _MM_CONTROL = re.compile(r"[\r\n]+")
 _MM_STRUCTURAL = re.compile(r"[()\[\]{}|`]")
@@ -116,8 +118,8 @@ def _mermaid_ids(graph: dict[str, Any]) -> dict[str, str]:
     return mapping
 
 
-def render_mermaid(graph: dict[str, Any], *, warnings: list[str] | None = None) -> str:
-    validate_graph(graph)
+def render_mermaid(graph: Graph | Mapping[str, Any], *, warnings: list[str] | None = None) -> str:
+    graph = Graph.coerce(graph)
     title = _title(graph.get("title", "Diagram"))
     if graph["kind"] == "matrix":
         positions = {

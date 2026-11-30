@@ -64,7 +64,14 @@ def test_pipeline_rejects_missing_image():
 def test_custom_renderer_can_be_registered_and_used(tmp_path):
     from img2diagram import register_renderer, unregister_renderer
 
-    register_renderer("debug-json", lambda graph: json.dumps(graph, ensure_ascii=False), extension=".debug.json")
+    def debug_json(graph):
+        # Renderers receive the typed Graph; it still answers mapping access, and
+        # to_dict() is the documented way to get a JSON-ready document.
+        assert graph["kind"] == "process"
+        assert [node["id"] for node in graph["nodes"]] == [node.id for node in graph.nodes]
+        return json.dumps(graph.to_dict(), ensure_ascii=False)
+
+    register_renderer("debug-json", debug_json, extension=".debug.json")
     try:
         graph = load_graph(SPRING_GRAPH)
         result = DiagramPipeline().render(graph, formats="debug-json", output_dir=tmp_path)

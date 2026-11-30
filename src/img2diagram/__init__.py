@@ -1,6 +1,7 @@
 """Public package API for Image-to-Diagram Pipeline."""
 
 from .layout import Box, DiagramLayout, EdgePlan, LayoutOptions, layout
+from .model import Edge, Graph, Node, Quadrant
 from .pipeline import (
     CachingExtractor,
     DiagramPipeline,
@@ -32,13 +33,14 @@ from .registry import (
 )
 from .schema import GraphValidationError, validate_graph
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 __all__ = [
     "Box",
     "CachingExtractor",
     "DiagramLayout",
     "DiagramPipeline",
+    "Edge",
     "EdgePlan",
     "ExtractRequest",
     "Extraction",
@@ -46,12 +48,15 @@ __all__ = [
     "ExtractionError",
     "ExtractionTimeout",
     "Extractor",
+    "Graph",
     "GraphValidationError",
     "InputError",
     "LayoutOptions",
+    "Node",
     "PipelineConfig",
     "PipelineError",
     "PipelineResult",
+    "Quadrant",
     "RendererRegistrationError",
     "RenderingError",
     "VisionExtractor",

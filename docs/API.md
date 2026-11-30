@@ -3,7 +3,7 @@
 ## 稳定性约定
 
 - 面向调用方的稳定入口统一从 `img2diagram` 导入。
-- 优先使用 `DiagramPipeline`、`PipelineConfig`、`PipelineResult`、`load_graph`、`save_graph`、`render_graph`；需要替换抽取实现时用 `Extractor` / `ExtractRequest` / `Extraction` / `VisionExtractor` / `CachingExtractor`。
+- 优先使用 `DiagramPipeline`、`PipelineConfig`、`PipelineResult`、`Graph`、`load_graph`、`save_graph`、`render_graph`；需要替换抽取实现时用 `Extractor` / `ExtractRequest` / `Extraction` / `VisionExtractor` / `CachingExtractor`。
 - `src/img2diagram/cli.py`、`render_canvas.py`、`render_mermaid.py` 等实现模块不是稳定扩展点；自定义集成不要依赖 CLI 私有函数。
 - API 遵循语义化版本：`0.x` 仍允许次版本增加或调整接口；升级时应锁定 tag/commit 并运行调用方测试。
 
@@ -24,7 +24,7 @@ python -m pip install "image-to-diagram-pipeline[extract]"
 从 Git 仓库安装（将组织和仓库地址替换为实际地址）：
 
 ```powershell
-python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.6.0"
+python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.7.0"
 ```
 
 也可以使用 Git submodule，将本仓库固定到某个 tag 或 commit，再执行 `pip install -e ./vendor/image-to-diagram-pipeline`。
@@ -154,7 +154,7 @@ class FixtureExtractor:
 result = DiagramPipeline(extractor=FixtureExtractor()).run(["diagram.png"], output_dir="build")
 ```
 
-契约：`extract()` 返回的 graph 必须已经满足请求（reconcile 过、`validate_graph` 过），下游只负责布局与渲染。`DiagramPipeline(config, cache=..., extractor=...)` 时缓存包在注入的实现外面，键由图片字节、请求意图、实际生效的端点/模型和抽取指纹共同决定；`pipeline.extract()` 始终直连底层实现、不读缓存（HTTP `/convert` 走这条路径）。
+契约：`extract()` 返回的 graph 必须已经满足请求（reconcile 过、可校验）；`Extraction` 在构造时把它校验并转成 `Graph`，所以返回原始 dict 也可以，下游只负责布局与渲染。`DiagramPipeline(config, cache=..., extractor=...)` 时缓存包在注入的实现外面，键由图片字节、请求意图、实际生效的端点/模型和抽取指纹共同决定；`pipeline.extract()` 始终直连底层实现、不读缓存（HTTP `/convert` 走这条路径）。
 
 迁移提示：0.6 起 `run()` 通过 `Extractor` 而不是 `DiagramPipeline.extract()` 取图，子类若重写了 `extract()` 请改用 `extractor=` 注入，否则 `run()` 不会走那段逻辑。
 
@@ -308,24 +308,57 @@ HTTP 层的状态码约定：
 
 `PipelineResult` 包含 `graph`、`artifacts`、`output_paths`、`graph_path`、`merged_image`、`merge_offset` 和 `warnings`；`to_dict(include_artifacts=False)` 可用于日志或 HTTP 响应。
 
+## 图模型（Graph，0.7.0 引入）
+
+`graph.json` 是无类型 JSON。`model.py` 把它一次性校验并解析成冻结的 `Graph`（以及 `Node` / `Edge` / `Quadrant`），此后布局与渲染都读类型化字段，不再逐层 `.get()` 加防御判断。
+
+```python
+from img2diagram import Graph
+
+graph = Graph.from_dict(raw_dict)  # 校验 + 解析，只做一次
+graph.title, graph.kind, graph.direction
+graph.nodes[0].label, graph.nodes[0].width_or(430)
+graph.children()  # 同级分组，按 order 排序
+graph.to_dict()  # 新的、可直接 json.dumps 的字典
+```
+
+三条约定：
+
+- **只校验一次**。`Graph.from_dict()` 走 `validate_graph`；已是 `Graph` 的实例再次传入任何入口都直接复用（`Graph.coerce`），不重复校验。`render(raw_dict)` 因此只校验 1 次，`render(Graph)` 则 0 次。
+- **不可变**。`reconcile()` 不再原地改写输入，而是返回调整后的副本；`Extraction.graph` 是不可变的 `Graph`。缓存命中因此不需要再深拷贝一份才敢交给下游。
+- **仍然是 mapping**。`graph["nodes"]`、`node.get("order")`、`dict(graph)` 全部照旧可用，`graph == raw_dict` 也成立——为的是让按字典写的旧代码继续工作。
+
+下面这些入口同时接受 `Graph` 与原始 dict：`render_graph()`、`DiagramPipeline.render()`、`render_file()`、`save_graph()`、`layout()`、`Graph.coerce()`。`DiagramPipeline.extract()` 返回 `Graph`，`PipelineResult.graph` 仍是可直接序列化的 dict。
+
+迁移提示（0.7.0 起的破坏性变更）：
+
+- 传给 renderer 的 `graph` 现在是 `Graph`。按字典读字段的代码不用改；`isinstance(graph, dict)` 与 `json.dumps(graph)` 需要换成 `graph.to_dict()`。
+- 自定义 `Extractor` 可以继续返回 `Extraction(graph=原始 dict)`，`Extraction` 会校验并转成 `Graph`；不合法的文档在那里抛 `ExtractionError`。
+
 ## 自定义输出格式（Renderer Plugin）
 
 其他项目可以在进程启动时注册自己的导出器，不需要修改本项目：
 
 ```python
+import json
+
 from img2diagram import register_renderer, render_graph
 
 
-def render_mywiki(graph: dict) -> str:
-    # 将统一 graph 转换为你的 Wiki / CMS / 其他图表格式
-    return f"# {graph.get('title', 'Diagram')}\n\nKind: {graph['kind']}\n"
+def render_mywiki(graph) -> str:
+    # graph 是 Graph：既能 graph["kind"] 这样按字典读，也能用 graph.kind
+    return f"# {graph.title}\n\nKind: {graph.kind}\n"
+
+
+def render_debug_json(graph) -> str:
+    return json.dumps(graph.to_dict(), ensure_ascii=False)
 
 
 register_renderer("mywiki", render_mywiki, extension=".wiki.md")
 artifacts = render_graph(graph, formats=("mywiki", "canvas"))
 ```
 
-注册名会成为 `formats` 参数名，`extension` 决定落盘后缀。自定义 renderer 只接收已通过 `validate_graph` 的字典，并返回文本；如需二进制输出，请由调用项目自行写入文件或在项目侧包装输出适配器。自定义注册表是当前 Python 进程级状态，适合应用启动时注册，不建议在并发请求中动态增删。
+注册名会成为 `formats` 参数名，`extension` 决定落盘后缀。自定义 renderer 只接收已通过校验的 `Graph`（mapping 兼容，序列化用 `to_dict()`），并返回文本；如需二进制输出，请由调用项目自行写入文件或在项目侧包装输出适配器。自定义注册表是当前 Python 进程级状态，适合应用启动时注册，不建议在并发请求中动态增删。
 
 ## Batch Manifest 返回码
 

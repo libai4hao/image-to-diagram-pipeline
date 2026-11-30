@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased - graph 类型化（0.7.0）
+
+复核第三节的最后一项：graph 一直是无类型 dict，`validate_graph` 在一条渲染链路上被调用 2 次（`run()` 全链路更多），而 `int_field`、`canvas_color`、空文本判断这类防御代码散落在各渲染器与布局模块。这一节把这些收拢到一个校验一次、不可变的类型里。
+
+- **新增 `model.py`**：`Graph` / `Node` / `Edge` / `Quadrant` 四个冻结 dataclass。`Graph.from_dict()` 校验一次并解析出类型化字段（`title`、`kind`、`nodes`、`edges`、`quadrants`、`root`、`direction`、`matrix_type`、`uncertain`），同时保留 `width_or()`、`canvas_color`、`children()`、`by_id` 这类原先散在各处的取值逻辑。
+- **只校验一次**：`Graph.coerce()` 对已解析实例直接复用，所以 `render(raw_dict)` 从 2 次降到 1 次，`render(Graph)` 为 0 次；`render_graph`、两个内置渲染器、`layout` 不再各自校验一遍。
+- **不可变 + 不再原地改写**：`reconcile()` 改为在副本上调整并返回，`Extraction.graph` 是 `Graph`；缓存命中因此不再需要「先深拷贝一份才敢 reconcile」的防御。
+- **向后兼容**：四个类型都实现 `Mapping`，`graph["nodes"]`、`node.get("order")`、`dict(graph)`、`graph == raw_dict` 全部照旧；`to_dict()` 返回新的可直接 `json.dumps` 的副本。`render/render_graph/render_file/save_graph/layout` 同时接受 `Graph` 与原始 dict。
+- **破坏性变更（面向 plugin 与子类）**：renderer 收到的 `graph` 现在是 `Graph`——按字典读字段的代码不用改，`isinstance(graph, dict)` 与 `json.dumps(graph)` 要换成 `graph.to_dict()`；`DiagramPipeline.extract()` 与 `Extraction.graph` 同理返回 `Graph`（`PipelineResult.graph` 仍是 dict）。自定义 `Extractor` 可以继续返回 `Extraction(graph=原始 dict)`，`Extraction` 构造时校验并转换，不合法则抛 `ExtractionError`。
+- **公开导出**：`__all__` 新增 `Graph`、`Node`、`Edge`、`Quadrant`。
+- **测试**：新增 `tests/test_graph_model.py`（27 条：四类样例的解析与 `to_dict()` 往返、冻结与来源隔离、mapping 兼容与相等语义、`coerce` 复用、渲染链路校验次数 1/0、坏文档与自定义 extractor 的转换、`width_or`/`canvas_color` 的 null 与浮点语义、`children()` 排序、`reconcile` 不改输入）。368 → 395，`ruff check` 与 `ruff format --check` 干净。
+- 版本号 0.6.0 → 0.7.0（0.6.0 的提取接缝与统一布局选项、更早一轮的复核补丁仍在本文件下方单列）。
+
 ## Unreleased - 提取接缝与统一布局选项（0.6.0）
 
 复核第三节的前两项：把抽取做成可替换的接缝，把布局选项从 Python 专属变成四个入口共用。`run()` 从「合并 + 缓存键 + single-flight + 抽取 + reconcile + 渲染 + 落盘」收缩为「准备输入 → extract → render → 落盘」。

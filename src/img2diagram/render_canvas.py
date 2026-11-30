@@ -6,11 +6,13 @@ import hashlib
 import html
 import json
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from .layout import DiagramLayout, LayoutOptions, branch_color, layout
 from .layout.measure import TextMeasurer
-from .schema import canvas_color, child_map, safe_hex_color, validate_graph
+from .model import Graph
+from .schema import canvas_color, child_map, safe_hex_color
 
 
 def _id(prefix: str, value: str) -> str:
@@ -64,13 +66,15 @@ def _folded_lines(node: dict[str, Any], children: dict[str, list[dict[str, Any]]
 
 
 def render_canvas(
-    graph: dict[str, Any],
+    graph: Graph | Mapping[str, Any],
     plan: DiagramLayout | None = None,
     *,
     options: LayoutOptions | None = None,
     measurer: TextMeasurer | None = None,
 ) -> dict[str, Any]:
-    validate_graph(graph)
+    # A Graph is already validated; the raw-dict entry point validates here so
+    # the pipeline never pays for a second pass.
+    graph = Graph.coerce(graph)
     plan = plan if plan is not None else layout(graph, options, measurer)
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []

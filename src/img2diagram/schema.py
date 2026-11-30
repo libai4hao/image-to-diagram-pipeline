@@ -19,6 +19,9 @@ SHAPES = frozenset({"rect", "round", "pill", "diamond"})
 DIRECTIONS = frozenset({"LR", "RL", "TB", "BT"})
 MATRIX_TYPES = frozenset({"generic", "swot"})
 MATRIX_POSITIONS = frozenset({"top-left", "top-right", "bottom-left", "bottom-right"})
+#: The only matrix geometry the renderer supports today (2×2, four quadrants).
+DEFAULT_MATRIX_ROWS = 2
+DEFAULT_MATRIX_COLUMNS = 2
 
 _HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?")
 _CANVAS_COLOR = re.compile(r"[1-6]")
@@ -262,10 +265,13 @@ def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
         quadrants = graph.get("quadrants")
         if not isinstance(quadrants, list) or not quadrants:
             raise GraphValidationError("matrix.quadrants must be a non-empty array")
-        matrix_layout = graph.get("matrix", {"rows": 2, "columns": 2})
+        matrix_layout = graph.get("matrix", {"rows": DEFAULT_MATRIX_ROWS, "columns": DEFAULT_MATRIX_COLUMNS})
         if not isinstance(matrix_layout, dict):
             raise GraphValidationError("matrix must be an object with rows and columns")
-        if matrix_layout.get("rows", 2) != 2 or matrix_layout.get("columns", 2) != 2:
+        if (
+            matrix_layout.get("rows", DEFAULT_MATRIX_ROWS) != DEFAULT_MATRIX_ROWS
+            or matrix_layout.get("columns", DEFAULT_MATRIX_COLUMNS) != DEFAULT_MATRIX_COLUMNS
+        ):
             raise GraphValidationError("current matrix renderer supports 2 rows and 2 columns")
         seen_quadrants: set[str] = set()
         seen_positions: set[str] = set()
