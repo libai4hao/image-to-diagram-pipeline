@@ -3,7 +3,7 @@
 ## 稳定性约定
 
 - 面向调用方的稳定入口统一从 `img2diagram` 导入。
-- 优先使用 `DiagramPipeline`、`PipelineConfig`、`PipelineResult`、`load_graph`、`save_graph`、`render_graph`。
+- 优先使用 `DiagramPipeline`、`PipelineConfig`、`PipelineResult`、`load_graph`、`save_graph`、`render_graph`；需要替换抽取实现时用 `Extractor` / `ExtractRequest` / `Extraction` / `VisionExtractor` / `CachingExtractor`。
 - `src/img2diagram/cli.py`、`render_canvas.py`、`render_mermaid.py` 等实现模块不是稳定扩展点；自定义集成不要依赖 CLI 私有函数。
 - API 遵循语义化版本：`0.x` 仍允许次版本增加或调整接口；升级时应锁定 tag/commit 并运行调用方测试。
 
@@ -24,7 +24,7 @@ python -m pip install "image-to-diagram-pipeline[extract]"
 从 Git 仓库安装（将组织和仓库地址替换为实际地址）：
 
 ```powershell
-python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.5.1"
+python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.6.0"
 ```
 
 也可以使用 Git submodule，将本仓库固定到某个 tag 或 commit，再执行 `pip install -e ./vendor/image-to-diagram-pipeline`。
@@ -88,6 +88,18 @@ artifacts = render_graph(graph, ("canvas",), layout_options=LayoutOptions.compat
 
 其余为几何常量（`origin`、`gutter_main`/`gutter_cross`、`grid_gutter`、`node_size`、`matrix_origin`/`matrix_gutter`/`matrix_size`、`channel_width`、`max_crossing_nodes`、`mindmap_branch_width`/`mindmap_gutter`/`mindmap_hgap`），默认值经样例校准，一般无需调整。
 
+同一套选项也能以 JSON 传入，Python / CLI / HTTP / Manifest 四个入口共用（`LayoutOptions.to_dict()` ↔ `LayoutOptions.from_dict()`）：
+
+```python
+from img2diagram import LayoutOptions
+
+options = LayoutOptions.from_dict({"density": "node"})  # 只写要改的键，其余取默认
+pipeline.render(graph, layout_options=options)
+pipeline.render(graph, layout_options={"density": "node"})  # 直接给 dict 等价
+```
+
+`from_dict` 拒绝未知键（`{"densitiy": "node"}` 报错而不是静默忽略）、类型错误（`"crossing_min": 1`）和越界值（`cycle_backedge_ratio` 只能在 0–1 之间），因此写错选项不会悄悄退回默认几何。
+
 `LayoutOptions.compat()` 复现 0.4 之前的旧版几何（start 对齐、关闭交叉最小化与边侧分摊、环图全退网格），用于需要与旧输出逐字节一致的场景。文本度量默认用启发式 `HeuristicMeasurer`；可选 `FontMeasurer(font_path)` 用 Pillow 精确度量，布局与渲染共用同一实例。旧 `LayoutPlan` / `plan_positions` 仍可用，但会发出 `DeprecationWarning`。
 
 ## 格式能力矩阵
@@ -120,8 +132,31 @@ Canvas 节点是纯文本卡片，JSON Canvas 没有形状概念，因此 `shape
 提取之后、校验之前会执行一次 `reconcile()`，把请求里明确给出的信息与模型返回对齐，规则固定：
 
 - 硬约束：`kind`、`matrix_type` 不一致直接报错（不静默改类型，也不额外付费重试）。
-- 软约束：`title` 用户显式给出时覆盖模型结果并告警「标题已按请求覆盖」；`direction` 请求指定则覆盖；mindmap 同级 `order` 缺失按输入顺序补齐、重复则告警。
+- 软约束：`title` 用户显式给出时覆盖模型结果并告警「标题已按请求覆盖」；`direction` 请求指定则覆盖，与原值不同时告警「方向已按请求覆盖：LR → TB」；mindmap 同级 `order` 缺失按输入顺序补齐、重复则告警。
 - 仅 JSON 解析失败沿用一次更严格提示词的重试，其余情况不重试。
+
+## 提取接缝（Extractor）
+
+`run()` 不直接调模块级函数，而是交给一个 `Extractor`：`VisionExtractor` 是默认实现（一次兼容 OpenAI 的多模态调用），`CachingExtractor` 把缓存与 single-flight 套在任意实现外面。`ExtractRequest` 承载一次请求的全部意图，`Extraction` 返回已对齐、已校验的 graph。
+
+```python
+from img2diagram import DiagramPipeline, ExtractRequest, Extraction
+
+
+class FixtureExtractor:
+    """不联网的抽取实现：换供应商、注入测试样例、做灰度都从这里接。"""
+
+    def extract(self, request: ExtractRequest) -> Extraction:
+        assert request.kind in {"auto", "process", "mindmap", "graph", "matrix"}
+        return Extraction(graph=my_graph, warnings=["来自固定样例"])
+
+
+result = DiagramPipeline(extractor=FixtureExtractor()).run(["diagram.png"], output_dir="build")
+```
+
+契约：`extract()` 返回的 graph 必须已经满足请求（reconcile 过、`validate_graph` 过），下游只负责布局与渲染。`DiagramPipeline(config, cache=..., extractor=...)` 时缓存包在注入的实现外面，键由图片字节、请求意图、实际生效的端点/模型和抽取指纹共同决定；`pipeline.extract()` 始终直连底层实现、不读缓存（HTTP `/convert` 走这条路径）。
+
+迁移提示：0.6 起 `run()` 通过 `Extractor` 而不是 `DiagramPipeline.extract()` 取图，子类若重写了 `extract()` 请改用 `extractor=` 注入，否则 `run()` 不会走那段逻辑。
 
 ## 配置、缓存与并发（0.5.0 引入）
 
@@ -138,7 +173,7 @@ config, provenance = PipelineConfig.from_sources(
 
 配置文件支持 TOML（Python 3.10 需 `tomli`，已作条件依赖）或 JSON；文件中不存明文密钥，只用 `api_key_env` 指向环境变量名。CLI 提供 `--config / --base-url / --model / --timeout / --no-verify-tls / --show-config`，`--show-config` 打印各项取值来源（密钥脱敏）。
 
-缓存只存通过校验的 graph JSON，键为 sha256(带长度边界的图片字节 + 规范化参数)，参数包含系统提示词哈希、`kind`、`title`、`direction`、`matrix_type` 以及实际生效的端点和模型，因此升级提示词或更换请求约束不会命中旧结果；渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 Windows 下为 `%LOCALAPPDATA%\img2diagram\Cache`、其他平台为 `$XDG_CACHE_HOME/img2diagram`（未设置时为 `~/.cache/img2diagram`），可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。长期运行的机器不会让缓存无限增长：写入时先删过期条目（`IMG2DIAGRAM_CACHE_TTL`，默认 30 天），再按最旧优先淘汰到 `IMG2DIAGRAM_CACHE_MAX_ENTRIES`（默认 512）以内，两项都设 0 表示不限制；清理只针对缓存根目录下的 `*.json`，读命中不走目录扫描。同一进程内，同键并发请求会被 single-flight 合并成一次上游调用，其余请求等锁后直接读缓存；锁表只淘汰空闲锁，不会移除仍在使用的锁。
+缓存只存通过校验的 graph JSON，键为 sha256(带长度边界的图片字节 + 规范化参数)，参数包含抽取指纹（`extraction_fingerprint()`：system prompt、用户侧指令模板、`MAX_EDGE`/`MAX_TOKENS` 一起哈希）、`kind`、`title`、`direction`、`matrix_type` 以及实际生效的端点和模型，因此改动提示词、图像上限或请求约束都不会命中旧结果；命中时先重新校验，坏条目按未命中处理并被新结果覆盖。渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 Windows 下为 `%LOCALAPPDATA%\img2diagram\Cache`、其他平台为 `$XDG_CACHE_HOME/img2diagram`（未设置时为 `~/.cache/img2diagram`），可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。长期运行的机器不会让缓存无限增长：写入时先删过期条目（`IMG2DIAGRAM_CACHE_TTL`，默认 30 天），再按最旧优先淘汰到 `IMG2DIAGRAM_CACHE_MAX_ENTRIES`（默认 512）以内，两项都设 0 表示不限制；清理只针对缓存根目录下的 `*.json`，读命中不走目录扫描。同一进程内，同键并发请求由 `CachingExtractor` 合并成一次上游调用，其余请求等锁后直接读缓存；锁表只淘汰空闲锁，不会移除仍在使用的锁。
 
 并发护栏：进程内信号量限制同时上游调用数（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2），排队上限由 `IMG2DIAGRAM_QUEUE_TIMEOUT`（默认 30s）控制，超时返回 503 + `Retry-After`；单次请求最多 4 张图、单文件不超过 50 MiB、总像素上限 40MP、长边超过 2048 先缩放再发送、上游 `max_tokens` 上限 8192、响应体不超过 4 MiB。所有重试共享同一个超时截止时间。
 
@@ -153,6 +188,14 @@ img2diagram render .\docs\diagrams\graph.json --format both --output-dir .\build
 if ($LASTEXITCODE -ne 0) { throw "Diagram rendering failed" }
 ```
 
+布局选项从 0.6 起也能在命令行指定，取值与 Python 的 `LayoutOptions` 完全一致；也可以写成 `@layout.json` 从文件读取：
+
+```powershell
+img2diagram render .\docs\diagrams\graph.json --layout '{"density": "node"}' --output-dir .\build\diagrams
+```
+
+`run` / `extract` 还接受 `--direction LR|RL|TB|BT` 和 `--matrix-type generic|swot`，与 HTTP 表单字段同名同义。
+
 ## 批处理 Manifest
 
 `img2diagram batch examples/workflow-manifest.json --root .` 可在一个现有构建任务中渲染多个已有 graph JSON。Manifest 中的相对路径以 Manifest 所在目录为基准；单个任务可指定 `graph`（只渲染）或 `images`（视觉提取并渲染）。失败默认停止；添加 `--continue-on-error` 可继续其他任务并在报告里列出错误。
@@ -160,6 +203,8 @@ if ($LASTEXITCODE -ne 0) { throw "Diagram rendering failed" }
 CLI 的 `graph`、`images` 和 `output_dir` 路径默认必须解析在 Manifest 所在目录内，拒绝 `../` 和目录外绝对路径；可信 Manifest 可用 `--root <目录>` 显式扩大允许范围。Python API 对应参数是 `run_manifest(..., allowed_root=...)`；为了兼容旧调用，Python API 省略该参数时仍按可信 Manifest 处理，不做路径围栏，新集成应显式传入允许根目录。Manifest 文件上限 8 MiB，任务数上限 10000。
 
 任务 `id` 在拼进默认输出目录（`build/<id>`）前会清洗成单个路径片段；重复 `id`、`images` 不是数组、`graph` 不是字符串都会在执行前被拒。上面示例的 `../build` 输出位于 Manifest 目录之外，运行时需配合 `--root .`（或把输出改到 Manifest 目录内）。
+
+任务字段：`id`、`graph` 或 `images`、`title`、`kind`、`formats`、`basename`、`output_dir`、`merge`；`images` 任务另支持 `direction`、`matrix_type`、`force_refresh`（布尔）；所有任务都可带 `layout`（与 CLI `--layout` 同一份 JSON 对象），因此 `density=node` 这类 0.5.0 的布局能力在批处理里同样可用。
 
 ```json
 {
@@ -169,13 +214,15 @@ CLI 的 `graph`、`images` 和 `output_dir` 路径默认必须解析在 Manifest
       "id": "architecture",
       "graph": "./architecture/graph.json",
       "formats": ["canvas", "mermaid"],
-      "output_dir": "../build/architecture"
+      "output_dir": "../build/architecture",
+      "layout": { "density": "node" }
     },
     {
       "id": "new-diagram",
       "images": ["./screenshots/diagram.png"],
       "kind": "auto",
       "title": "Imported diagram",
+      "direction": "TB",
       "formats": ["mermaid"],
       "output_dir": "../build/new-diagram"
     }
@@ -211,9 +258,12 @@ img2diagram serve --host 127.0.0.1 --port 8765
 ```json
 {
   "graph": { "schema_version": "1.0", "title": "...", "kind": "..." },
-  "formats": ["canvas", "mermaid"]
+  "formats": ["canvas", "mermaid"],
+  "layout": { "density": "node" }
 }
 ```
+
+`layout` 可选，取值同 `LayoutOptions`；写错键或类型返回 `422`。
 
 响应：`{"graph": {...}, "artifacts": {"canvas": "...", "mermaid": "..."}, "warnings": ["..."]}`
 
@@ -225,6 +275,9 @@ img2diagram serve --host 127.0.0.1 --port 8765
 - `title`：可选标题
 - `kind`：`auto`、`process`、`mindmap`、`graph` 或 `matrix`
 - `formats`：逗号分隔的 `canvas,mermaid`
+- `direction`：可选，`LR`、`RL`、`TB` 或 `BT`（process / graph 生效）
+- `matrix_type`：可选，`generic` 或 `swot`（matrix 生效）
+- `layout`：可选，布局选项的 JSON 字符串，例如 `{"density": "node"}`；解析或校验失败返回 `400`
 
 响应包含 `graph`、各格式 artifact 文本和 `warnings`。视觉模型调用是同步阻塞的，路由内通过 `run_in_threadpool` 交给线程池执行，避免并发请求互相堵住事件循环；调用方负责将结果写到自己的存储。
 
@@ -240,10 +293,10 @@ img2diagram serve --host 127.0.0.1 --port 8765
 
 HTTP 层的状态码约定：
 
-- `400`：请求参数或格式非法（`formats` 未知、文件为空）
+- `400`：请求参数或格式非法（`formats` 未知、文件为空、convert 的 `layout` 无法解析）
 - `401`：Bearer Token 缺失或不匹配
 - `413`：请求体超过 8 MiB（render）或 64 MiB（convert），或单文件超过 20 MiB / 总量超过 60 MiB
-- `422`：Graph JSON 结构校验失败
+- `422`：Graph JSON 结构校验失败，或 `layout` 选项非法（render）
 - `502`：上游视觉模型返回错误（只返回状态码和脱敏端点，不回显响应体或凭据）
 - `504`：上游视觉模型超时
 - `500`：未预期异常，只返回 `Internal server error`，详细信息仅记录在服务端日志

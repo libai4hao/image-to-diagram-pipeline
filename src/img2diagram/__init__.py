@@ -2,15 +2,20 @@
 
 from .layout import Box, DiagramLayout, EdgePlan, LayoutOptions, layout
 from .pipeline import (
+    CachingExtractor,
     DiagramPipeline,
+    Extraction,
     ExtractionBusy,
     ExtractionError,
     ExtractionTimeout,
+    Extractor,
+    ExtractRequest,
     InputError,
     PipelineConfig,
     PipelineError,
     PipelineResult,
     RenderingError,
+    VisionExtractor,
     convert_images,
     load_graph,
     normalise_formats,
@@ -27,16 +32,20 @@ from .registry import (
 )
 from .schema import GraphValidationError, validate_graph
 
-__version__ = "0.5.1"
+__version__ = "0.6.0"
 
 __all__ = [
     "Box",
+    "CachingExtractor",
     "DiagramLayout",
     "DiagramPipeline",
     "EdgePlan",
+    "ExtractRequest",
+    "Extraction",
     "ExtractionBusy",
     "ExtractionError",
     "ExtractionTimeout",
+    "Extractor",
     "GraphValidationError",
     "InputError",
     "LayoutOptions",
@@ -45,6 +54,7 @@ __all__ = [
     "PipelineResult",
     "RendererRegistrationError",
     "RenderingError",
+    "VisionExtractor",
     "convert_images",
     "layout",
     "list_renderers",

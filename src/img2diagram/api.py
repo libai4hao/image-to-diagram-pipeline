@@ -4,6 +4,7 @@ Install with ``pip install image-to-diagram-pipeline[api]`` and expose this
 application only on a trusted network or behind an authenticated reverse proxy.
 """
 
+import json
 import logging
 import os
 import secrets
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .layout import LayoutOptions
 from .pipeline import (
     DiagramPipeline,
     ExtractionBusy,
@@ -153,9 +155,14 @@ def create_app(
             isinstance(formats, list) and not all(isinstance(f, str) for f in formats)
         ):
             raise HTTPException(status_code=422, detail="formats must be a string or a list of strings")
+        layout_payload = payload.get("layout")
+        try:
+            layout_options = None if layout_payload is None else LayoutOptions.from_dict(layout_payload)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=f"layout: {exc}") from exc
         try:
             # engine.render plans the layout once and merges layout + renderer warnings.
-            result = engine.render(graph, formats=formats)
+            result = engine.render(graph, formats=formats, layout_options=layout_options)
         except PipelineError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except Exception:
@@ -169,6 +176,9 @@ def create_app(
         title: str | None = Form(default=None),
         kind: str = Form(default="auto"),
         formats: str = Form(default="canvas,mermaid"),
+        direction: str | None = Form(default=None),
+        matrix_type: str | None = Form(default=None),
+        layout: str | None = Form(default=None),
     ) -> dict[str, Any]:
         if not files:
             raise HTTPException(status_code=400, detail="At least one image file is required")
@@ -180,6 +190,12 @@ def create_app(
             selected = list(normalise_formats(raw_formats))
         except InputError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        layout_options = None
+        if layout and layout.strip():
+            try:
+                layout_options = LayoutOptions.from_dict(json.loads(layout))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=f"layout: {exc}") from exc
         max_file_bytes = 20 * 1024 * 1024
         paths: list[Path] = []
         total_bytes = 0
@@ -200,8 +216,19 @@ def create_app(
                     path.write_bytes(content)
                     paths.append(path)
                 # 模型请求是同步阻塞调用；放进线程池，避免卡住事件循环
-                graph = await run_in_threadpool(partial(engine.extract, paths, title=title, kind=kind))
-                rendered = await run_in_threadpool(partial(engine.render, graph, formats=selected))
+                graph = await run_in_threadpool(
+                    partial(
+                        engine.extract,
+                        paths,
+                        title=title,
+                        kind=kind,
+                        direction=direction,
+                        matrix_type=matrix_type,
+                    )
+                )
+                rendered = await run_in_threadpool(
+                    partial(engine.render, graph, formats=selected, layout_options=layout_options)
+                )
                 return {
                     "graph": graph,
                     "artifacts": rendered.artifacts,
@@ -209,6 +236,10 @@ def create_app(
                 }
         except HTTPException:
             raise
+        except InputError as exc:
+            # Bad caller input (kind / direction / missing file) is a 400, not
+            # the generic pipeline failure below.
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except ExtractionTimeout as exc:
             raise HTTPException(status_code=504, detail=str(exc)) from exc
         except ExtractionBusy as exc:

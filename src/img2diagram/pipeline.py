@@ -13,10 +13,10 @@ import logging
 import math
 import os
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from .extract import (
     DEFAULT_OPENAI_BASE_URL,
@@ -33,7 +33,7 @@ from .layout import DiagramLayout, LayoutOptions, layout
 from .layout.measure import TextMeasurer
 from .merge import merge_pair
 from .registry import DEFAULT_REGISTRY, RendererRegistry
-from .schema import validate_graph
+from .schema import DIRECTIONS, MATRIX_TYPES, validate_graph
 
 SUPPORTED_KINDS = frozenset({"auto", "mindmap", "process", "graph", "matrix"})
 
@@ -264,7 +264,7 @@ def render_graph(
     graph: Mapping[str, Any],
     formats: str | Iterable[str] = ("canvas", "mermaid"),
     *,
-    layout_options: LayoutOptions | None = None,
+    layout_options: LayoutOptions | Mapping[str, Any] | None = None,
     measurer: TextMeasurer | None = None,
     warnings: list[str] | None = None,
     registry: RendererRegistry | None = None,
@@ -325,6 +325,215 @@ def _check_plan_matches(plan: DiagramLayout, graph: Mapping[str, Any]) -> None:
         raise RenderingError("The supplied layout does not belong to this graph; recompute it with layout()")
 
 
+@dataclass(frozen=True)
+class ExtractRequest:
+    """One extraction: the images plus every intent the caller pinned down.
+
+    This is also the cache-key material, so adding a field here means a new key
+    (and therefore a fresh paid call) for requests that set it.
+    """
+
+    images: tuple[Path, ...]
+    title: str | None = None
+    kind: str = "auto"
+    direction: str | None = None
+    matrix_type: str | None = None
+    force_refresh: bool = False
+
+
+@dataclass
+class Extraction:
+    """Outcome of one extraction, whether paid now or served from the cache."""
+
+    graph: dict[str, Any]
+    warnings: list[str] = field(default_factory=list)
+    cached: bool = False
+
+
+@runtime_checkable
+class Extractor(Protocol):
+    """The seam between request handling and the paid vision call.
+
+    Implement it to swap providers, inject a fixture in a test, or attach a
+    different caching policy. A successful result must already satisfy the
+    request (reconciled and validated): everything downstream treats it as
+    renderable without a second opinion.
+    """
+
+    def extract(self, request: ExtractRequest) -> Extraction: ...
+
+
+def _validate_request(request: ExtractRequest) -> str:
+    """Cheap pre-flight shared by ``run``, ``extract`` and ``VisionExtractor``.
+
+    Returns the normalised kind. Everything here must fail before a paid call,
+    and with ``InputError`` so HTTP can answer 400 rather than 500.
+    """
+    if not request.images:
+        raise InputError("At least one input image is required")
+    kind = request.kind.strip().lower()
+    if kind not in SUPPORTED_KINDS:
+        raise InputError(f"Unsupported diagram kind '{kind}'. Available: {', '.join(sorted(SUPPORTED_KINDS))}")
+    if request.direction is not None and request.direction not in DIRECTIONS:
+        raise InputError(f"direction must be one of: {', '.join(sorted(DIRECTIONS))}")
+    if request.matrix_type is not None and request.matrix_type not in MATRIX_TYPES:
+        raise InputError(f"matrix_type must be one of: {', '.join(sorted(MATRIX_TYPES))}")
+    missing = [str(path) for path in request.images if not path.is_file()]
+    if missing:
+        raise InputError("Input image(s) do not exist: " + ", ".join(missing))
+    return kind
+
+
+class VisionExtractor:
+    """Default extractor: one call to an OpenAI-compatible multimodal endpoint."""
+
+    def __init__(self, config: PipelineConfig | None = None) -> None:
+        self.config = config or PipelineConfig()
+
+    def extract(self, request: ExtractRequest) -> Extraction:
+        paths = list(request.images)
+        kind = _validate_request(request)
+        try:
+            graph = extract_graph(
+                paths,
+                title=request.title,
+                kind=kind,
+                base_url=self.config.base_url,
+                api_key=self.config.api_key,
+                model=self.config.model,
+                timeout=self.config.timeout,
+                verify_tls=self.config.verify_tls,
+            )
+        except ExtractTimeout as exc:
+            raise ExtractionTimeout(str(exc)) from exc
+        except ExtractBusy as exc:
+            raise ExtractionBusy(str(exc)) from exc
+        except Exception as exc:
+            if isinstance(exc, PipelineError):
+                raise
+            raise ExtractionError(str(exc)) from exc
+        graph, warnings = reconcile(
+            graph,
+            title=request.title,
+            kind=kind,
+            direction=request.direction,
+            matrix_type=request.matrix_type,
+        )
+        try:
+            return Extraction(validate_graph(graph), warnings)
+        except (TypeError, ValueError) as exc:
+            raise ExtractionError(str(exc)) from exc
+
+
+class CachingExtractor:
+    """Cache + single-flight decorator around any :class:`Extractor`.
+
+    The key covers the image bytes, the request intent, the effective
+    endpoint/model and the extraction fingerprint, so editing a prompt or an
+    image limit misses instead of serving a graph produced under the old one.
+    Entries are re-validated on the way out: a corrupt file counts as a miss
+    instead of failing every run until the TTL expires.
+    """
+
+    def __init__(
+        self,
+        inner: Extractor,
+        cache: Any,
+        *,
+        config: PipelineConfig | None = None,
+        fingerprint: Callable[[], str] | None = None,
+        singleflight: Any = None,
+    ) -> None:
+        from .cache import SingleFlight
+
+        self.inner = inner
+        self.cache = cache
+        self.config = config or PipelineConfig()
+        self._fingerprint = fingerprint or extraction_fingerprint
+        self._flights = singleflight or SingleFlight()
+
+    def key_for(self, request: ExtractRequest) -> str:
+        """Compute the content key, enforcing the cheap image budgets on the way."""
+        from .cache import cache_key
+
+        paths = request.images
+        if len(paths) > MAX_IMAGES:
+            raise InputError(f"At most {MAX_IMAGES} images per request are supported")
+        try:
+            total_pixels = sum(_preflight_image(path) for path in paths)
+            if total_pixels > MAX_TOTAL_PIXELS:
+                raise InputError(f"Combined input exceeds the {MAX_TOTAL_PIXELS} pixel budget")
+            image_bytes = [path.read_bytes() for path in paths]
+        except InputError:
+            raise
+        except (OSError, ValueError) as exc:
+            raise InputError(str(exc)) from exc
+        base_url = (self.config.base_url or os.getenv("OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL).rstrip("/")
+        model = self.config.model or os.getenv("OPENAI_MODEL")
+        return cache_key(
+            image_bytes,
+            kind=request.kind,
+            title=request.title,
+            model=model,
+            direction=request.direction,
+            matrix_type=request.matrix_type,
+            base_url=base_url,
+            prompt_hash=self._fingerprint(),
+        )
+
+    def extract(self, request: ExtractRequest) -> Extraction:
+        key = self.key_for(request)
+        if not request.force_refresh:
+            hit = self._read(key, request)
+            if hit is not None:
+                return hit
+            # A burst of identical requests must pay for one extraction only.
+            with self._flights.key(key):
+                hit = self._read(key, request)
+                if hit is not None:
+                    return hit
+                return self._store(key, self.inner.extract(request))
+        # force_refresh still refreshes the stored entry.
+        return self._store(key, self.inner.extract(request))
+
+    def _store(self, key: str, result: Extraction) -> Extraction:
+        self.cache.put(key, result.graph)
+        return result
+
+    def _read(self, key: str, request: ExtractRequest) -> Extraction | None:
+        graph = self.cache.get(key)
+        if graph is None:
+            return None
+        try:
+            validate_graph(graph)
+        except (TypeError, ValueError):
+            logger.warning("ignoring invalid cache entry %s…", key[:12])
+            return None
+        # The cached dict is shared with the cache, and reconcile() mutates in
+        # place: copy before aligning it with this request.
+        restored, warnings = reconcile(
+            copy.deepcopy(graph),
+            title=request.title,
+            kind=request.kind,
+            direction=request.direction,
+            matrix_type=request.matrix_type,
+        )
+        try:
+            return Extraction(validate_graph(restored), warnings, cached=True)
+        except (TypeError, ValueError) as exc:
+            raise RenderingError(str(exc)) from exc
+
+
+def _layout_options(value: LayoutOptions | Mapping[str, Any] | None) -> LayoutOptions | None:
+    """Accept the Python object or its JSON form; reject the latter early."""
+    if value is None or isinstance(value, LayoutOptions):
+        return value
+    try:
+        return LayoutOptions.from_dict(value)
+    except (TypeError, ValueError) as exc:
+        raise InputError(f"Invalid layout options: {exc}") from exc
+
+
 class DiagramPipeline:
     """Reusable pipeline façade for Python applications and existing workflows.
 
@@ -334,6 +543,10 @@ class DiagramPipeline:
 
         pipeline = DiagramPipeline(PipelineConfig(model="vision-model"))
         result = pipeline.run(["diagram.png"], kind="auto", output_dir="build")
+
+    The paid call sits behind :class:`Extractor`: pass ``extractor=`` to swap the
+    provider or inject a fixture, and ``cache=`` to wrap it with
+    :class:`CachingExtractor`.
     """
 
     def __init__(
@@ -341,13 +554,15 @@ class DiagramPipeline:
         config: PipelineConfig | None = None,
         registry: RendererRegistry | None = None,
         cache: Any = None,
+        extractor: Extractor | None = None,
     ):
         self.config = config or PipelineConfig()
         self.registry = registry or DEFAULT_REGISTRY
         self.cache = cache
-        from .cache import SingleFlight
-
-        self._singleflight = SingleFlight()
+        self.extractor: Extractor = extractor or VisionExtractor(self.config)
+        self._caching: CachingExtractor | None = (
+            CachingExtractor(self.extractor, cache, config=self.config) if cache is not None else None
+        )
 
     def extract(
         self,
@@ -359,40 +574,19 @@ class DiagramPipeline:
         matrix_type: str | None = None,
         warnings: list[str] | None = None,
     ) -> dict[str, Any]:
-        paths = [Path(path) for path in images]
-        if not paths:
-            raise InputError("At least one input image is required")
-        kind = kind.strip().lower()
-        if kind not in SUPPORTED_KINDS:
-            raise InputError(f"Unsupported diagram kind '{kind}'. Available: {', '.join(sorted(SUPPORTED_KINDS))}")
-        missing = [str(path) for path in paths if not path.is_file()]
-        if missing:
-            raise InputError("Input image(s) do not exist: " + ", ".join(missing))
-        try:
-            graph = extract_graph(
-                paths,
-                title=title,
-                kind=kind,
-                base_url=self.config.base_url,
-                api_key=self.config.api_key,
-                model=self.config.model,
-                timeout=self.config.timeout,
-                verify_tls=self.config.verify_tls,
-            )
-            graph, reconcile_warnings = reconcile(
-                graph, title=title, kind=kind, direction=direction, matrix_type=matrix_type
-            )
-            if warnings is not None:
-                warnings.extend(reconcile_warnings)
-            return validate_graph(graph)
-        except ExtractTimeout as exc:
-            raise ExtractionTimeout(str(exc)) from exc
-        except ExtractBusy as exc:
-            raise ExtractionBusy(str(exc)) from exc
-        except Exception as exc:
-            if isinstance(exc, PipelineError):
-                raise
-            raise ExtractionError(str(exc)) from exc
+        """One-shot extraction that bypasses the cache (``run`` adds caching on top)."""
+        request = ExtractRequest(
+            tuple(Path(path) for path in images),
+            title=title,
+            kind=kind,
+            direction=direction,
+            matrix_type=matrix_type,
+        )
+        _validate_request(request)
+        extraction = self.extractor.extract(request)
+        if warnings is not None:
+            warnings.extend(extraction.warnings)
+        return extraction.graph
 
     def render(
         self,
@@ -401,10 +595,11 @@ class DiagramPipeline:
         formats: str | Iterable[str] = ("canvas", "mermaid"),
         output_dir: str | Path | None = None,
         basename: str | None = None,
-        layout_options: LayoutOptions | None = None,
+        layout_options: LayoutOptions | Mapping[str, Any] | None = None,
         measurer: TextMeasurer | None = None,
     ) -> PipelineResult:
         selected = normalise_formats(formats, self.registry)
+        layout_options = _layout_options(layout_options)
         render_warnings: list[str] = []
         plan: DiagramLayout | None = None
         try:
@@ -457,17 +652,21 @@ class DiagramPipeline:
         direction: str | None = None,
         matrix_type: str | None = None,
         force_refresh: bool = False,
+        layout_options: LayoutOptions | Mapping[str, Any] | None = None,
     ) -> PipelineResult:
         """Extract and render one diagram; optionally stitch exactly two images.
 
         `merge` accepts the arguments of :func:`merge_pair` except image paths
-        and output path, for example ``{"offset": (40, 120)}``.
+        and output path, for example ``{"offset": (40, 120)}``. ``layout_options``
+        may be the object or its JSON form.
         """
         # Validate the cheap, synchronous options before any paid model call.
         selected_formats = normalise_formats(formats, self.registry)
+        layout_options = _layout_options(layout_options)
         paths = [Path(path) for path in images]
-        if not paths:
-            raise InputError("At least one input image is required")
+        _validate_request(
+            ExtractRequest(tuple(paths), title=title, kind=kind, direction=direction, matrix_type=matrix_type)
+        )
         output_root = Path(output_dir) if output_dir is not None else None
         merged_image: str | None = None
         merge_offset: tuple[int, int] | None = None
@@ -485,108 +684,29 @@ class DiagramPipeline:
             paths = [merged_path]
             merged_image = str(merged_path.resolve())
 
-        extract_warnings: list[str] = []
-        graph = None
-        key = None
-        cache_hit = False
-        if self.cache is not None:
-            from .cache import cache_key
-
-            if len(paths) > MAX_IMAGES:
-                raise InputError(f"At most {MAX_IMAGES} images per request are supported")
-            try:
-                total_pixels = sum(_preflight_image(path) for path in paths)
-                if total_pixels > MAX_TOTAL_PIXELS:
-                    raise InputError(f"Combined input exceeds the {MAX_TOTAL_PIXELS} pixel budget")
-                image_bytes = [path.read_bytes() for path in paths]
-            except (OSError, ValueError) as exc:
-                raise InputError(str(exc)) from exc
-            base_url = (self.config.base_url or os.getenv("OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL).rstrip("/")
-            model = self.config.model or os.getenv("OPENAI_MODEL")
-            key = cache_key(
-                image_bytes,
-                kind=kind,
-                title=title,
-                model=model,
-                direction=direction,
-                matrix_type=matrix_type,
-                base_url=base_url,
-                prompt_hash=extraction_fingerprint(),
-            )
-            if not force_refresh:
-                graph = self._cache_get(key)
-                cache_hit = graph is not None
-                if graph is None:
-                    # A burst of identical requests must pay for one extraction only.
-                    with self._singleflight.key(key):
-                        graph = self._cache_get(key)
-                        cache_hit = graph is not None
-                        if graph is None:
-                            graph, hints = self._extract_one(
-                                paths,
-                                title=title,
-                                kind=kind,
-                                direction=direction,
-                                matrix_type=matrix_type,
-                            )
-                            self.cache.put(key, graph)
-                            extract_warnings.extend(hints)
-        if graph is None:
-            graph, hints = self._extract_one(
-                paths, title=title, kind=kind, direction=direction, matrix_type=matrix_type
-            )
-            extract_warnings.extend(hints)
-            if self.cache is not None and key is not None:
-                # force_refresh still refreshes the stored entry.
-                self.cache.put(key, graph)
-        if cache_hit:
-            graph = copy.deepcopy(graph)
-            graph, hints = reconcile(graph, title=title, kind=kind, direction=direction, matrix_type=matrix_type)
-            extract_warnings.extend(hints)
-        result = self.render(graph, formats=selected_formats, output_dir=output_root, basename=basename)
-        result.warnings = extract_warnings + result.warnings
-        result.merged_image = merged_image
-        result.merge_offset = merge_offset
-        if output_root is not None:
-            graph_path = save_graph(graph, output_root / "graph.json")
-            result.graph_path = str(graph_path.resolve())
-        return result
-
-    def _cache_get(self, key: str) -> dict[str, Any] | None:
-        """Cache read that treats an unparseable-as-graph entry as a miss.
-
-        Without this a corrupt (or schema-stale) entry fails every run until
-        its TTL expires; as a miss it is simply overwritten by the fresh result.
-        """
-        graph = self.cache.get(key)
-        if graph is None:
-            return None
-        try:
-            validate_graph(graph)
-        except (ValueError, TypeError):
-            logger.warning("ignoring invalid cache entry %s…", key[:12])
-            return None
-        return graph
-
-    def _extract_one(
-        self,
-        paths: Sequence[Path],
-        *,
-        title: str | None,
-        kind: str,
-        direction: str | None,
-        matrix_type: str | None,
-    ) -> tuple[dict[str, Any], list[str]]:
-        warnings: list[str] = []
-        graph = self.extract(
-            paths,
+        request = ExtractRequest(
+            tuple(paths),
             title=title,
             kind=kind,
             direction=direction,
             matrix_type=matrix_type,
-            warnings=warnings,
+            force_refresh=force_refresh,
         )
-        return graph, warnings
+        extraction = (self._caching or self.extractor).extract(request)
+        result = self.render(
+            extraction.graph,
+            formats=selected_formats,
+            output_dir=output_root,
+            basename=basename,
+            layout_options=layout_options,
+        )
+        result.warnings = extraction.warnings + result.warnings
+        result.merged_image = merged_image
+        result.merge_offset = merge_offset
+        if output_root is not None:
+            graph_path = save_graph(extraction.graph, output_root / "graph.json")
+            result.graph_path = str(graph_path.resolve())
+        return result
 
 
 def convert_images(
@@ -604,7 +724,7 @@ def render_file(
     *,
     formats: str | Iterable[str] = ("canvas", "mermaid"),
     output_dir: str | Path | None = None,
-    layout_options: LayoutOptions | None = None,
+    layout_options: LayoutOptions | Mapping[str, Any] | None = None,
 ) -> PipelineResult:
     """Load a graph JSON file and render it through the public API."""
     selected = normalise_formats(formats)

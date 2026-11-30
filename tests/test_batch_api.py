@@ -229,7 +229,7 @@ def test_http_convert_accepts_uploaded_images_and_returns_artifacts(tmp_path):
     graph = json.loads((ROOT / "samples/linux-roadmap/graph.json").read_text(encoding="utf-8"))
 
     class StubPipeline(DiagramPipeline):
-        def extract(self, images, *, title=None, kind="auto"):
+        def extract(self, images, *, title=None, kind="auto", **_kwargs):
             assert len(images) == 1
             assert Path(images[0]).is_file()
             return graph
@@ -275,7 +275,7 @@ def test_http_api_returns_401_for_non_ascii_authorization_header():
 
 def test_http_convert_validates_format_before_extraction():
     class StubPipeline(DiagramPipeline):
-        def extract(self, images, *, title=None, kind="auto"):
+        def extract(self, images, *, title=None, kind="auto", **_kwargs):
             raise AssertionError("extraction must not run for an invalid format")
 
     client = TestClient(create_app(StubPipeline()))
@@ -292,7 +292,7 @@ def test_http_convert_maps_upstream_failure_to_502():
     from img2diagram import ExtractionError
 
     class FailingPipeline(DiagramPipeline):
-        def extract(self, images, *, title=None, kind="auto"):
+        def extract(self, images, *, title=None, kind="auto", **_kwargs):
             raise ExtractionError("upstream returned HTTP 500")
 
     client = TestClient(create_app(FailingPipeline()))
@@ -323,7 +323,7 @@ def test_http_convert_maps_saturated_upstream_to_503():
     from img2diagram import ExtractionBusy
 
     class BusyPipeline(DiagramPipeline):
-        def extract(self, images, *, title=None, kind="auto"):
+        def extract(self, images, *, title=None, kind="auto", **_kwargs):
             raise ExtractionBusy("concurrency limit reached")
 
     client = TestClient(create_app(BusyPipeline()))

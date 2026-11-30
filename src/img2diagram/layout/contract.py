@@ -7,7 +7,11 @@ re-deriving coordinates, so Canvas / Mermaid / custom plugins cannot drift.
 
 from __future__ import annotations
 
+import dataclasses
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -61,6 +65,32 @@ class DiagramLayout:
     density: str = "branch"  # mindmap card granularity actually used
 
 
+# JSON-facing schema for ``LayoutOptions.from_dict``. The tables exist so a
+# typo ("densitiy") or a bool-where-int ("crossing_min": 1) fails at the entry
+# point instead of silently falling back to a default geometry.
+_LAYOUT_ENUMS: dict[str, tuple[str, ...]] = {
+    "align": ("center", "start"),
+    "coordinates": ("auto", "manual", "pinned", "strict"),
+    "fit": ("grow", "strict"),
+    "density": ("branch", "node", "hybrid"),
+}
+_LAYOUT_PAIRS = ("origin", "grid_gutter", "node_size", "matrix_origin", "matrix_gutter", "matrix_size")
+_LAYOUT_INTS = (
+    "gutter_main",
+    "gutter_cross",
+    "max_side_edges",
+    "channel_width",
+    "max_crossing_nodes",
+    "hybrid_depth",
+    "mindmap_branch_width",
+    "mindmap_gutter",
+    "mindmap_hgap",
+)
+_LAYOUT_NUMBERS = ("text_scale", "cycle_backedge_ratio")
+_LAYOUT_BOOLS = ("crossing_min", "vary_parallel_edges", "long_edge_channels")
+_LAYOUT_NULLABLE_INTS = frozenset({"gutter_main", "gutter_cross", "max_side_edges"})
+
+
 @dataclass(frozen=True)
 class LayoutOptions:
     """Tuning knobs for the layout engine.
@@ -68,6 +98,8 @@ class LayoutOptions:
     These live outside ``graph.json`` on purpose: the vision model must not
     decide typography. Defaults are the 0.4.0 behaviour; ``compat()`` freezes
     the pre-0.4 geometry for byte-identical regression goldens.
+    ``to_dict()`` / ``from_dict()`` keep the same options reachable from JSON
+    entry points (CLI ``--layout``, HTTP ``layout``, manifest ``layout``).
     """
 
     origin: tuple[int, int] = (80, 80)
@@ -107,6 +139,33 @@ class LayoutOptions:
             long_edge_channels=False,
         )
 
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-serialisable form: tuples become arrays, everything else is primitive."""
+        data: dict[str, Any] = {}
+        for item in dataclasses.fields(self):
+            value = getattr(self, item.name)
+            data[item.name] = list(value) if item.name in _LAYOUT_PAIRS else value
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any], *, base: LayoutOptions | None = None) -> LayoutOptions:
+        """Build options from a JSON object, rejecting unknown or mistyped keys.
+
+        ``base`` lets an entry point layer a partial object over defaults (or
+        over ``compat()``); unknown keys raise instead of being dropped, because
+        silently ignoring ``"densitiy": "node"`` would look like the option has
+        no effect.
+        """
+        if not isinstance(data, Mapping):
+            raise TypeError(f"layout options must be a JSON object, got {type(data).__name__}")
+        unknown = sorted(set(data) - {item.name for item in dataclasses.fields(cls)})
+        if unknown:
+            raise ValueError(f"unknown layout option(s): {', '.join(unknown)}")
+        values: dict[str, Any] = {}
+        for name, raw in data.items():
+            values[name] = _coerce_layout_value(name, raw)
+        return dataclasses.replace(base or cls(), **values)
+
     def gutters(self, direction: str) -> tuple[int, int]:
         if direction in {"TB", "BT"}:
             return (
@@ -117,6 +176,47 @@ class LayoutOptions:
             self.gutter_main if self.gutter_main is not None else 160,
             self.gutter_cross if self.gutter_cross is not None else 100,
         )
+
+
+def _coerce_layout_value(name: str, raw: Any) -> Any:
+    """Validate one JSON-supplied option; raise ValueError with the field name."""
+    if name in _LAYOUT_ENUMS:
+        if not isinstance(raw, str) or raw not in _LAYOUT_ENUMS[name]:
+            raise ValueError(f"{name} must be one of: {', '.join(_LAYOUT_ENUMS[name])}")
+        return raw
+    if name in _LAYOUT_BOOLS:
+        if not isinstance(raw, bool):
+            raise ValueError(f"{name} must be a boolean")
+        return raw
+    if name in _LAYOUT_PAIRS:
+        if isinstance(raw, str) or not isinstance(raw, Sequence) or len(raw) != 2:
+            raise ValueError(f"{name} must be an array of two integers")
+        values = []
+        for item in raw:
+            if isinstance(item, bool) or not isinstance(item, int):
+                raise ValueError(f"{name} must be an array of two integers")
+            values.append(item)
+        return tuple(values)
+    if name in _LAYOUT_INTS:
+        if raw is None and name in _LAYOUT_NULLABLE_INTS:
+            return None
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            raise ValueError(f"{name} must be an integer")
+        if raw < 0:
+            raise ValueError(f"{name} must not be negative")
+        return raw
+    if name in _LAYOUT_NUMBERS:
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            raise ValueError(f"{name} must be a number")
+        value = float(raw)
+        if not math.isfinite(value):
+            raise ValueError(f"{name} must be finite")
+        if name == "text_scale" and value <= 0:
+            raise ValueError("text_scale must be positive")
+        if name == "cycle_backedge_ratio" and not 0 <= value <= 1:
+            raise ValueError("cycle_backedge_ratio must be between 0 and 1")
+        return value
+    return raw
 
 
 def bounding_box(boxes: dict[str, Box]) -> Box:

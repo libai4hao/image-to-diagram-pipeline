@@ -88,6 +88,9 @@ def run_manifest(
                 root,
             )
             formats = job.get("formats", ["canvas", "mermaid"])
+            # `layout` is the same JSON object the CLI takes as --layout and HTTP
+            # takes as "layout"; the pipeline validates it before rendering.
+            layout_options = job.get("layout")
             if "graph" in job:
                 if not isinstance(job["graph"], str):
                     raise BatchError("Job.graph must be a path string")
@@ -98,6 +101,7 @@ def run_manifest(
                     formats=formats,
                     output_dir=output_dir,
                     basename=job.get("basename"),
+                    layout_options=layout_options,
                 )
                 saved_graph = output_dir / "graph.json"
                 write_text_atomic(saved_graph, json.dumps(graph, ensure_ascii=False, indent=2) + "\n")
@@ -109,6 +113,9 @@ def run_manifest(
                     raise BatchError("Job.images must contain file path strings")
                 images = [_resolve(manifest_file.parent, item, root) for item in job["images"]]
                 merge_options = job.get("merge")
+                force_refresh = job.get("force_refresh", False)
+                if not isinstance(force_refresh, bool):
+                    raise BatchError("Job.force_refresh must be a boolean")
                 result = engine.run(
                     images,
                     title=job.get("title"),
@@ -117,6 +124,10 @@ def run_manifest(
                     output_dir=output_dir,
                     basename=job.get("basename"),
                     merge=merge_options,
+                    direction=job.get("direction"),
+                    matrix_type=job.get("matrix_type"),
+                    force_refresh=force_refresh,
+                    layout_options=layout_options,
                 )
             else:
                 raise BatchError("Job must define either graph or images")

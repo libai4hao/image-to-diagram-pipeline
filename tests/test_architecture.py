@@ -3,11 +3,13 @@
 import base64
 import io
 import os
+import threading
+import time
 
 import pytest
 from PIL import Image
 
-from img2diagram import DiagramPipeline, PipelineConfig, RenderingError
+from img2diagram import DiagramPipeline, Extraction, PipelineConfig, RenderingError
 from img2diagram import extract as ex
 from img2diagram.cache import DirCache, SingleFlight, cache_key
 from img2diagram.config import resolve
@@ -19,6 +21,33 @@ from img2diagram.render_mermaid import render_mermaid
 def _png(path, size=(8, 8)):
     Image.new("RGB", size, "white").save(path, format="PNG")
     return path
+
+
+def _graph(title="t"):
+    return {
+        "schema_version": "1.0",
+        "title": title,
+        "kind": "graph",
+        "nodes": [{"id": "a", "label": "A"}],
+        "edges": [],
+    }
+
+
+class _RecordingExtractor:
+    """Test double for the paid call: records requests, never touches the network."""
+
+    def __init__(self, delay: float = 0.0):
+        self.requests = []
+        self.delay = delay
+        self._lock = threading.Lock()
+
+    def extract(self, request):
+        with self._lock:
+            self.requests.append(request)
+            count = len(self.requests)
+        if self.delay:
+            time.sleep(self.delay)
+        return Extraction(_graph(f"t{count}"))
 
 
 # ------------------------------------------------------------------ reconcile
@@ -279,28 +308,16 @@ def test_cache_hit_still_enforces_matrix_type(tmp_path):
         DiagramPipeline(cache=StubCache()).run([image], kind="matrix", matrix_type="swot", output_dir=tmp_path / "out")
 
 
-def test_pipeline_run_uses_cache_and_force_refresh(tmp_path, monkeypatch):
+def test_pipeline_run_uses_cache_and_force_refresh(tmp_path):
     image = _png(tmp_path / "in.png")
     cache = DirCache(tmp_path / "cache")
-    calls = []
-
-    def fake_extract(self, images, **kwargs):
-        calls.append(1)
-        return {
-            "schema_version": "1.0",
-            "title": "t",
-            "kind": "graph",
-            "nodes": [{"id": "a", "label": "A"}],
-            "edges": [],
-        }
-
-    monkeypatch.setattr(DiagramPipeline, "extract", fake_extract)
-    pipe = DiagramPipeline(PipelineConfig(), cache=cache)
+    extractor = _RecordingExtractor()
+    pipe = DiagramPipeline(PipelineConfig(), cache=cache, extractor=extractor)
     pipe.run([image], output_dir=tmp_path / "out")
     pipe.run([image], output_dir=tmp_path / "out")
-    assert len(calls) == 1  # 第二次命中缓存
+    assert len(extractor.requests) == 1  # 第二次命中缓存
     pipe.run([image], output_dir=tmp_path / "out", force_refresh=True)
-    assert len(calls) == 2
+    assert len(extractor.requests) == 2
 
 
 # ------------------------------------------------------- concurrency & budget
@@ -334,29 +351,17 @@ def test_oversized_image_is_downscaled(tmp_path):
         assert max(decoded.size) <= ex.MAX_EDGE
 
 
-def test_force_refresh_replaces_cache_entry(tmp_path, monkeypatch):
+def test_force_refresh_replaces_cache_entry(tmp_path):
     image = _png(tmp_path / "in.png")
     cache = DirCache(tmp_path / "cache")
-    calls = []
-
-    def fake_extract(self, images, **kwargs):
-        calls.append(1)
-        return {
-            "schema_version": "1.0",
-            "title": f"t{len(calls)}",
-            "kind": "graph",
-            "nodes": [{"id": "a", "label": "A"}],
-            "edges": [],
-        }
-
-    monkeypatch.setattr(DiagramPipeline, "extract", fake_extract)
-    pipe = DiagramPipeline(PipelineConfig(), cache=cache)
+    extractor = _RecordingExtractor()
+    pipe = DiagramPipeline(PipelineConfig(), cache=cache, extractor=extractor)
     pipe.run([image], output_dir=tmp_path / "out")
     pipe.run([image], output_dir=tmp_path / "out", force_refresh=True)
-    assert len(calls) == 2
+    assert len(extractor.requests) == 2
     # force_refresh 后缓存应已是新结果，再普通 run 不再调用
     result = pipe.run([image], output_dir=tmp_path / "out")
-    assert len(calls) == 2
+    assert len(extractor.requests) == 2
     assert result.graph["title"] == "t2"
 
 
@@ -369,34 +374,19 @@ def test_single_flight_never_evicts_an_active_lock():
     assert len(flights._locks) <= 1
 
 
-def test_single_flight_collapses_concurrent_identical_runs(tmp_path, monkeypatch):
-    import threading
-    import time
-
+def test_single_flight_collapses_concurrent_identical_runs(tmp_path):
     image = _png(tmp_path / "in.png")
     cache = DirCache(tmp_path / "cache")
-    calls = []
+    extractor = _RecordingExtractor(delay=0.15)
 
-    def slow_extract(self, images, **kwargs):
-        calls.append(1)
-        time.sleep(0.15)
-        return {
-            "schema_version": "1.0",
-            "title": "t",
-            "kind": "graph",
-            "nodes": [{"id": "a", "label": "A"}],
-            "edges": [],
-        }
-
-    monkeypatch.setattr(DiagramPipeline, "extract", slow_extract)
-    pipe = DiagramPipeline(PipelineConfig(), cache=cache)
+    pipe = DiagramPipeline(PipelineConfig(), cache=cache, extractor=extractor)
     threads = [threading.Thread(target=lambda: pipe.run([image], output_dir=tmp_path / "out")) for _ in range(3)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
     # 三个并发同键请求只应触发一次上游提取
-    assert len(calls) == 1
+    assert len(extractor.requests) == 1
 
 
 # ---------------------------------------------------------------- capabilities

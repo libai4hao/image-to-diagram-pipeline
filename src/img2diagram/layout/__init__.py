@@ -8,6 +8,7 @@ consume its boxes and edge sides instead of re-deriving geometry. The legacy
 from __future__ import annotations
 
 import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -37,10 +38,16 @@ __all__ = [
 
 def layout(
     graph: dict[str, Any],
-    options: LayoutOptions | None = None,
+    options: LayoutOptions | Mapping[str, Any] | None = None,
     measurer: TextMeasurer | None = None,
 ) -> DiagramLayout:
-    """Plan geometry for a validated graph of any kind."""
+    """Plan geometry for a validated graph of any kind.
+
+    ``options`` also accepts the JSON form (see ``LayoutOptions.from_dict``) so
+    the CLI / HTTP / manifest entry points can hand over a plain object.
+    """
+    if isinstance(options, Mapping):
+        options = LayoutOptions.from_dict(options)
     kind = graph.get("kind")
     if kind == "mindmap":
         return plan_compass(graph, options, measurer)

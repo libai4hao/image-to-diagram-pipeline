@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .batch import run_manifest
 from .fsutil import write_text_atomic
+from .layout import LayoutOptions
 from .merge import merge_pair
 from .pipeline import (
     DiagramPipeline,
@@ -33,6 +34,29 @@ def _parse_offset(raw: str) -> tuple[int, int]:
         return int(x.strip()), int(y.strip())
     except Exception as exc:
         raise argparse.ArgumentTypeError("offset must be written as X,Y") from exc
+
+
+def _parse_layout(raw: str) -> LayoutOptions:
+    """Parse ``--layout`` as inline JSON or ``@file.json``.
+
+    Parsed here (not later) so a typo fails at argument parsing instead of
+    after a paid extraction.
+    """
+    text = raw
+    if raw.startswith("@"):
+        path = Path(raw[1:])
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise argparse.ArgumentTypeError(f"cannot read layout file {path}: {exc}") from exc
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise argparse.ArgumentTypeError(f"layout must be a JSON object: {exc}") from exc
+    try:
+        return LayoutOptions.from_dict(data)
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def _print_warnings(messages: list[str]) -> None:
@@ -108,6 +132,8 @@ def build_parser() -> argparse.ArgumentParser:
     extract.add_argument("-o", "--output", required=True, type=Path)
     extract.add_argument("--title", default=None)
     extract.add_argument("--kind", choices=["auto", "mindmap", "process", "graph", "matrix"], default="auto")
+    extract.add_argument("--direction", choices=["LR", "RL", "TB", "BT"], default=None)
+    extract.add_argument("--matrix-type", choices=["generic", "swot"], default=None)
     _add_config_flags(extract)
 
     render = sub.add_parser("render", help="Render an edited graph.json")
@@ -119,6 +145,12 @@ def build_parser() -> argparse.ArgumentParser:
         "custom renderers registered in-process are also accepted)",
     )
     render.add_argument("--output-dir", type=Path, default=Path("output"))
+    render.add_argument(
+        "--layout",
+        type=_parse_layout,
+        default=None,
+        help='Layout options as a JSON object or @file.json, e.g. \'{"density": "node"}\'',
+    )
 
     batch = sub.add_parser("batch", help="Run a JSON manifest for existing workflows")
     batch.add_argument("manifest", type=Path)
@@ -143,6 +175,14 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--output-dir", type=Path, default=Path("build"))
     run.add_argument("--title", default=None)
     run.add_argument("--kind", choices=["auto", "mindmap", "process", "graph", "matrix"], default="auto")
+    run.add_argument("--direction", choices=["LR", "RL", "TB", "BT"], default=None)
+    run.add_argument("--matrix-type", choices=["generic", "swot"], default=None)
+    run.add_argument(
+        "--layout",
+        type=_parse_layout,
+        default=None,
+        help='Layout options as a JSON object or @file.json, e.g. \'{"density": "node"}\'',
+    )
     run.add_argument(
         "--format",
         default="both",
@@ -191,7 +231,13 @@ def main(argv: list[str] | None = None) -> int:
                 for field, line in sources.items():
                     print(f"{field}: {line}")
                 return 0
-            graph = DiagramPipeline(config).extract(args.images, title=args.title, kind=args.kind)
+            graph = DiagramPipeline(config).extract(
+                args.images,
+                title=args.title,
+                kind=args.kind,
+                direction=args.direction,
+                matrix_type=args.matrix_type,
+            )
             graph_path = save_graph(graph, args.output)
             print(f"Graph JSON: {graph_path}")
             _report_warnings(graph)
@@ -199,7 +245,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "render":
             graph = load_graph(args.graph)
-            result = DiagramPipeline().render(graph, formats=args.format, output_dir=args.output_dir)
+            result = DiagramPipeline().render(
+                graph, formats=args.format, output_dir=args.output_dir, layout_options=args.layout
+            )
             _print_warnings(result.warnings)
             for path in result.output_paths.values():
                 print(path)
@@ -277,7 +325,10 @@ def main(argv: list[str] | None = None) -> int:
                 formats=args.format,
                 output_dir=args.output_dir,
                 merge=merge_options,
+                direction=args.direction,
+                matrix_type=args.matrix_type,
                 force_refresh=args.force_refresh,
+                layout_options=args.layout,
             )
             if result.merged_image:
                 offset = result.merge_offset or (0, 0)

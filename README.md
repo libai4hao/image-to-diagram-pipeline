@@ -212,7 +212,8 @@ image-to-diagram-pipeline/
 - 视觉模型提取质量取决于原图清晰度、遮挡、模型能力；生成 `graph.json` 后建议人工校对。
 - Mermaid `mindmap` 适合表达层级，但不能精确固定每个分支的像素坐标；需要空间还原时使用 Canvas。
 - `matrix` 当前支持标准 2×2 四象限布局；SWOT 会校验四个象限位置完整且不重复。更复杂的 N×M 矩阵可在后续扩展 schema。
-- Canvas 默认把每个一级分支渲染为一个可编辑卡片，分支内部以 Markdown 层级列表呈现；`graph.json` 始终保留每个独立子节点。需要逐节点卡片时用 `LayoutOptions(density="node")`（每个节点一张卡、父子连边），`density="hybrid"` 则只把深度 ≤ `hybrid_depth` 的节点独立成卡、更深的折叠进父卡片。
+- Canvas 默认把每个一级分支渲染为一个可编辑卡片，分支内部以 Markdown 层级列表呈现；`graph.json` 始终保留每个独立子节点。需要逐节点卡片时用 `LayoutOptions(density="node")`（每个节点一张卡、父子连边），`density="hybrid"` 则只把深度 ≤ `hybrid_depth` 的节点独立成卡、更深的折叠进父卡片。同一套选项在 CLI / HTTP / Manifest 里都用 JSON 传入，例如 `img2diagram render graph.json --layout '{"density": "node"}'`。
+- 付费的那一步在 `Extractor` 之后，可通过 `DiagramPipeline(extractor=...)` 换成别的供应商或测试样例，缓存与并发合并由 `CachingExtractor` 包在外面。
 
 ## 测试与静态检查
 
@@ -230,7 +231,7 @@ MIT
 
 ---
 
-## 其他项目调用与已有流程接入（v0.5.1）
+## 其他项目调用与已有流程接入（v0.6.0）
 
 本项目现在提供稳定的公开 Python API、HTTP 服务适配器、批处理 Manifest 和可插拔 Renderer。推荐让业务项目依赖公开接口，而不是复制内部代码。
 
@@ -262,7 +263,7 @@ print(result.graph_path, result.output_paths)
 
 ### 安装卡在构建阶段时
 
-如果 `pip install -e .` 长时间停在 setuptools 构建（CPU 占用升高、迟迟不返回），改用非 editable 安装：`pip install .`，或从远端固定版本 `pip install "image-to-diagram-pipeline[extract] @ git+https://github.com/libai4hao/image-to-diagram-pipeline.git@v0.5.1"`。editable 安装只是开发期便利，运行时不需要。
+如果 `pip install -e .` 长时间停在 setuptools 构建（CPU 占用升高、迟迟不返回），改用非 editable 安装：`pip install .`，或从远端固定版本 `pip install "image-to-diagram-pipeline[extract] @ git+https://github.com/libai4hao/image-to-diagram-pipeline.git@v0.6.0"`。editable 安装只是开发期便利，运行时不需要。
 
 ### 批量接入
 

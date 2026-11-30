@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased - 提取接缝与统一布局选项（0.6.0）
+
+复核第三节的前两项：把抽取做成可替换的接缝，把布局选项从 Python 专属变成四个入口共用。`run()` 从「合并 + 缓存键 + single-flight + 抽取 + reconcile + 渲染 + 落盘」收缩为「准备输入 → extract → render → 落盘」。
+
+- **`Extractor` 接缝**：新增 `ExtractRequest`（图片 + `title`/`kind`/`direction`/`matrix_type`/`force_refresh`）、`Extraction`（已对齐已校验的 graph + 告警 + `cached` 标记）和 `Extractor` 协议；`VisionExtractor` 是默认实现。`DiagramPipeline(config, registry, cache, extractor=...)` 可注入任意实现（换供应商、注入样例、灰度），测试不再需要 monkeypatch 模块级函数。
+- **`CachingExtractor` 装饰器**：缓存键、坏条目重校验、single-flight 从 `run()` 里搬出来，套在任意 `Extractor` 外面；`pipeline.extract()` 仍然直连底层实现、不读缓存（HTTP `/convert` 走这条路径，行为不变）。注入自定义实现时缓存同样生效。
+- **行为变更**：`run()` 通过 `Extractor` 取图，不再调用 `DiagramPipeline.extract()`；子类若重写了 `extract()`，请改用 `extractor=` 注入。`extract()` 的公开签名新增可选 `direction`、`matrix_type`。
+- **布局选项统一为 JSON**：`LayoutOptions.to_dict()` / `LayoutOptions.from_dict()`（未知键、类型错误、越界值直接报错，不静默退回默认几何）；`pipeline.render/run`、`render_graph`、`layout` 都接受 dict。
+- **三个入口补齐 0.5.0 的 `density` 能力**：CLI 新增 `--layout`（JSON 或 `@file.json`）、`--direction`、`--matrix-type`；HTTP `/render` 接受 `layout`，`/convert` 接受 `layout`/`direction`/`matrix_type`；Manifest 支持 `layout`（所有任务）与 `direction`/`matrix_type`/`force_refresh`（图片任务）。
+- **校验前置**：布局选项与请求意图在付费调用之前解析——CLI 直接 exit 2，HTTP `/render` 返回 422、`/convert` 返回 400（此前 `/convert` 的 `InputError` 被兜底成 422，与文档写的「400 = 参数非法」不符），Python 抛 `InputError`。
+- **测试**：新增 `tests/test_extractor_seam.py` 与 `tests/test_layout_options_json.py`（共 42 条），覆盖注入、缓存装饰器、JSON 契约、CLI/HTTP/Manifest 三入口一致性；`test_architecture.py` 的并发/缓存用例改为注入假 extractor。298 → 340，`ruff check` 与 `ruff format --check` 干净。
+- 版本号 0.5.1 → 0.6.0。
+
 ## Unreleased - 布局正确性与接缝缺陷复核
 
 外部复核（v0.5.1，257 个用例为基线）的落地补丁：4 个产出错误结果的缺陷、6 处接缝问题，均附回归用例，收口于 298。架构层（Extractor 接缝、统一渲染选项、并发全局状态、错误分类）不在本节范围内。
