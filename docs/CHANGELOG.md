@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased - 布局正确性与接缝缺陷复核
+
+外部复核（v0.5.1，257 个用例为基线）的落地补丁：4 个产出错误结果的缺陷、6 处接缝问题，均附回归用例，收口于 298。架构层（Extractor 接缝、统一渲染选项、并发全局状态、错误分类）不在本节范围内。
+
+- **自环让下游塌到第 0 层**：`rank_levels` 把自环算进节点入度，该节点永远出不了队，其下游也没被访问到（10 步链加 `D→D` 后 E–J 全是 0 层）；3 节点小图则因回边占比超阈值整体退成网格。`layout/layered.py` 现在在排名时跳过自环，并把自环排除出回边占比。小流程图有自环也不再退网格，只保留「检测到环状关系」告警。
+- **无向边闭合成环时下游同样塌层**：回边反转原先假设「存储方向 = DFS 遍历方向」，对无向边不成立，反转后反而在秩图里造出环（同一张图存成 `D→G` 出错、`G→D` 正常）。新增 `_dfs_edges()` 记录每条边的 DFS 遍历方向，无向边按遍历方向定向。
+- **超过 2048px 的透明图上传后背景变黑**：`image.convert("RGB")` 把透明像素涂成黑色，黑线条叠黑底。新增 `imageutil.flatten_to_rgb()` 合成到白底，抽取上传与 `merge.py` 共用。
+- **缩放丢掉 EXIF 方向**：大图缩放后 EXIF 被丢弃，手机竖拍照片会横着发给视觉模型。现在缩放或带非 1 方向标签的图先 `exif_transpose` 再编码；小图且无标签仍按原字节发送。
+- **缓存键覆盖不全**：原先只哈希 `SYSTEM_PROMPT`，用户侧指令模板（`_build_instruction`）与 `MAX_EDGE`/`MAX_TOKENS` 改了仍会命中旧结果。新增 `extraction_fingerprint()` 一并哈希。
+- **缓存命中不重新校验**：坏条目会让每次运行都失败到 TTL 到期。命中时先 `validate_graph`，不通过按未命中处理并由新结果覆盖。
+- **缓存写入自造原子写**：`DirCache.put` 改走 `fsutil.write_text_atomic()`（fsync + Windows `WinError 5` 重试）。全库原子写收敛为 `fsutil` 与 `merge.py` 两处。
+- **只出 Mermaid 时带出 Canvas 布局告警**：`collect_warnings(plan=None)` 会拿默认选项重新布局，环图只出 Mermaid 也报「已改用网格布局」。新增 `with_layout` 开关，`DiagramPipeline.render` 在无需求布局的格式下不再重算。
+- **HTTP `/render` 布局算两次**：端点此前重复实现 `pipeline.render`，实测 `layout()` 被调 2 次（`run()` 是 1 次），且自定义 `layout_options` 在告警里被忽略。改为直接调 `engine.render`；非法 payload 422、意外异常 500 并记日志，与 `/convert` 的映射一致。
+- **破坏性变更：边 `color` 只接受 Canvas 编号或十六进制**。此前任意字符串（`"red; x"`、`"<script>"`）都会原样写进 `.canvas`；现要求 `"1"`–`"6"` 或 `#RGB`/`#RRGGBB`，否则 `GraphValidationError`。象限 `canvas_color` 同步补校验（此前 `<script>` 也能直接进 `.canvas`）。`schemas/graph.schema.json`、包内副本与 `docs/GRAPH-SCHEMA.md` 已对齐，schema 契约用例补了边颜色与 `canvas_color` 三条。
+- **reconcile 覆盖 `direction` 时静默**：docstring 承诺「never silently」，实测 `warnings == []`。现在覆盖会告警「方向已按请求覆盖：LR → TB」，与 `title` 的覆盖语义一致。
+- **测试**：新增 `tests/test_review_fixes.py`（37 条：自环/无向回边排名、透明图与 EXIF、缓存键与坏条目、告警、HTTP 单次布局、颜色契约），schema 契约补 3 条、缓存失效链路补 1 条。257 → 298，`ruff check` 与 `ruff format --check` 干净。
+
 ## Unreleased - Review Fixes
 
 对 v0.5.1 的复核修复：用户可见缺陷、契约/稳健性问题与工程质量收口，均附回归用例。0.5.1 发布时套件是 181 个用例，`cd26ce9`（修复资源边界与图渲染契约回归）补到 222，本节以 222 为起点，收口于 257。

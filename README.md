@@ -174,6 +174,7 @@ image-to-diagram-pipeline/
 │   ├── config.py              # 配置优先级解析（TOML/JSON + 环境变量）
 │   ├── cache.py               # 内容寻址 graph 缓存（原子写入）
 │   ├── fsutil.py              # 原子文本写入（临时文件 + os.replace）
+│   ├── imageutil.py           # 透明图压平到白底（抽取上传与拼图共用）
 │   ├── batch.py               # Manifest 批处理
 │   ├── api.py                 # 可选 FastAPI HTTP 适配器
 │   ├── render_canvas.py       # Obsidian Canvas 渲染

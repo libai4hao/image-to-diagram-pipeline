@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import logging
@@ -17,7 +18,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
+
+from .imageutil import flatten_to_rgb
 
 try:
     import requests
@@ -149,10 +152,16 @@ def _image_data_url(path: Path, *, expected_pixels: int | None = None) -> tuple[
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
         raise ValueError(f"Input is not a supported readable raster image: {path}") from exc
     with Image.open(path) as image:
-        if max(image.width, image.height) > MAX_EDGE:
-            image.thumbnail((MAX_EDGE, MAX_EDGE))
+        # Orientation 1 (or no tag) and a small raster can go out byte-for-byte.
+        # Anything else is re-encoded from the *transposed* pixels: resizing
+        # drops the EXIF tag, so a rotated phone photo would otherwise be sent
+        # sideways, and RGBA->RGB would paint transparency black.
+        orientation = image.getexif().get(0x0112, 1)
+        if max(image.width, image.height) > MAX_EDGE or orientation not in (0, 1):
+            oriented = ImageOps.exif_transpose(image)
+            oriented.thumbnail((MAX_EDGE, MAX_EDGE))
             buffer = io.BytesIO()
-            image.convert("RGB").save(buffer, format="PNG")
+            flatten_to_rgb(oriented).save(buffer, format="PNG")
             raw = buffer.getvalue()
             mime = "image/png"
         else:
@@ -268,35 +277,8 @@ def _decode_graph(text: str) -> dict[str, Any]:
     return graph
 
 
-def extract_graph(
-    images: Iterable[Path],
-    title: str | None = None,
-    kind: str = "auto",
-    base_url: str | None = None,
-    api_key: str | None = None,
-    model: str | None = None,
-    timeout: float = 300.0,
-    verify_tls: bool = True,
-) -> dict[str, Any]:
-    """Extract a graph using any OpenAI-compatible multimodal endpoint.
-
-    Environment variables: OPENAI_BASE_URL, OPENAI_API_KEY, OPENAI_MODEL.
-    Compatible local endpoints (for example, Ollama's OpenAI-compatible API)
-    can be supplied through OPENAI_BASE_URL; they do not need a real API key.
-    """
-    base_url = (base_url or os.getenv("OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL).rstrip("/")
-    model = model or os.getenv("OPENAI_MODEL")
-    if not model:
-        raise RuntimeError("Set OPENAI_MODEL before running image extraction")
-    if not math.isfinite(timeout) or timeout <= 0:
-        raise ValueError("timeout must be a positive finite number")
-
-    paths = [Path(p) for p in images]
-    if not paths:
-        raise ValueError("At least one image is required")
-    if len(paths) > MAX_IMAGES:
-        raise ValueError(f"At most {MAX_IMAGES} images per request are supported")
-
+def _build_instruction(kind: str, title: str | None) -> str:
+    """The user-side prompt: requested kind/title plus the JSON shape contract."""
     schema = {
         "schema_version": "1.0",
         "title": title or "Extracted diagram",
@@ -350,6 +332,51 @@ def extract_graph(
         "Return exactly this JSON shape (optional fields may be omitted):\n"
         + json.dumps(schema, ensure_ascii=False, indent=2)
     )
+    return instruction
+
+
+def extraction_fingerprint() -> str:
+    """Hash of everything that shapes extraction output besides the inputs.
+
+    Covers the system prompt, the user-side instruction template and the image
+    preparation limits, so editing any of them cannot serve stale cached graphs.
+    """
+    material = "\n".join(
+        (SYSTEM_PROMPT, _build_instruction("{kind}", "{title}"), f"edge={MAX_EDGE};tokens={MAX_TOKENS}")
+    )
+    return hashlib.sha256(material.encode()).hexdigest()
+
+
+def extract_graph(
+    images: Iterable[Path],
+    title: str | None = None,
+    kind: str = "auto",
+    base_url: str | None = None,
+    api_key: str | None = None,
+    model: str | None = None,
+    timeout: float = 300.0,
+    verify_tls: bool = True,
+) -> dict[str, Any]:
+    """Extract a graph using any OpenAI-compatible multimodal endpoint.
+
+    Environment variables: OPENAI_BASE_URL, OPENAI_API_KEY, OPENAI_MODEL.
+    Compatible local endpoints (for example, Ollama's OpenAI-compatible API)
+    can be supplied through OPENAI_BASE_URL; they do not need a real API key.
+    """
+    base_url = (base_url or os.getenv("OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL).rstrip("/")
+    model = model or os.getenv("OPENAI_MODEL")
+    if not model:
+        raise RuntimeError("Set OPENAI_MODEL before running image extraction")
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be a positive finite number")
+
+    paths = [Path(p) for p in images]
+    if not paths:
+        raise ValueError("At least one image is required")
+    if len(paths) > MAX_IMAGES:
+        raise ValueError(f"At most {MAX_IMAGES} images per request are supported")
+
+    instruction = _build_instruction(kind, title)
     content: list[dict[str, Any]] = [{"type": "text", "text": instruction}]
     prepared = [(path, _preflight_image(path)) for path in paths]
     total_pixels = sum(pixels for _, pixels in prepared)

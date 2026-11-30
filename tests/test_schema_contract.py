@@ -59,6 +59,20 @@ def _build_cases():
     )
     bad_quadrant_width = json.loads(json.dumps(matrix))
     bad_quadrant_width["quadrants"][0]["width"] = -1
+    bad_quadrant_canvas_color = json.loads(json.dumps(matrix))
+    bad_quadrant_canvas_color["quadrants"][0]["canvas_color"] = "<script>"
+    good_quadrant_canvas_color = json.loads(json.dumps(matrix))
+    good_quadrant_canvas_color["quadrants"][0]["canvas_color"] = "3"
+    # 样例是 mindmap，没有 edges，边的颜色契约要用一张带边的小图来钉
+    with_edges = {
+        "schema_version": "1.0",
+        "title": "t",
+        "kind": "process",
+        "nodes": [{"id": "a", "label": "a"}, {"id": "b", "label": "b"}],
+        "edges": [{"from": "a", "to": "b"}],
+    }
+    bad_edge_color = json.loads(json.dumps(with_edges))
+    bad_edge_color["edges"][0]["color"] = "red; x"
     null_mindmap_root = mutate(root=None)
     huge_coordinate = json.loads(json.dumps(valid))
     huge_coordinate["nodes"][0]["x"] = 10**1000
@@ -74,6 +88,9 @@ def _build_cases():
         pytest.param(nullable_top, True, id="顶层可空字段"),
         pytest.param(nullable_quadrant, True, id="象限可空字段"),
         pytest.param(bad_quadrant_width, False, id="象限宽度为负"),
+        pytest.param(bad_quadrant_canvas_color, False, id="象限 canvas_color 非法"),
+        pytest.param(good_quadrant_canvas_color, True, id="象限 canvas_color 合法"),
+        pytest.param(bad_edge_color, False, id="边颜色非法"),
         pytest.param(null_mindmap_root, False, id="思维导图根节点为 null"),
         pytest.param(huge_coordinate, False, id="坐标超出安全整数范围"),
     ]

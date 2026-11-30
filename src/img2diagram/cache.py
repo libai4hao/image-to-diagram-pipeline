@@ -1,8 +1,10 @@
 """Content-addressed cache of validated graph JSON (never rendered artifacts).
 
-The key hashes the image bytes plus canonical request parameters *including a
-hash of the system prompt*, so upgrading the prompt cannot hit stale results.
-Only graphs that passed validation are stored; failures are never cached.
+The key hashes the image bytes plus canonical request parameters *including an
+extraction fingerprint* (system prompt, user-side instruction template and the
+image-preparation limits), so editing any of them cannot hit stale results.
+Only graphs that passed validation are stored, and a stored entry that no longer
+validates is treated as a miss, so failures are neither cached nor sticky.
 Because rendered output is not cached, layout improvements need no invalidation.
 """
 
@@ -12,12 +14,13 @@ import hashlib
 import json
 import math
 import os
-import tempfile
 import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Protocol
+
+from .fsutil import write_text_atomic
 
 # 每条缓存记录只有几十 KB，但键里含图片哈希、模型名与提示词哈希，一台机器跑久了
 # 会为每个「图 + 模型 + 提示词」组合各留一个文件且再也不会被读到。这两个上限就是
@@ -121,14 +124,9 @@ class DirCache:
             return None
 
     def put(self, key: str, graph: dict[str, Any]) -> None:
-        fd, tmp = tempfile.mkstemp(dir=self.root, suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(graph, handle, ensure_ascii=False)
-            os.replace(tmp, self._path(key))
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+        # Same atomic write as every other artifact: fsync plus the Windows
+        # replace-retry that concurrent writers of one key rely on.
+        write_text_atomic(self._path(key), json.dumps(graph, ensure_ascii=False))
         self.prune()
 
     def prune(self) -> int:

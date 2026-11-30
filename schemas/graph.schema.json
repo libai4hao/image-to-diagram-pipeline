@@ -73,7 +73,7 @@
         "to": {"type": "string"},
         "label": {"type": ["string", "null"]},
         "directed": {"type": ["boolean", "null"]},
-        "color": {"type": ["string", "null"]}
+        "color": {"type": ["string", "null"], "pattern": "^([1-6]|#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}))$"}
       },
       "additionalProperties": true
     },
@@ -85,6 +85,14 @@
         "label": {"type": "string", "minLength": 1},
         "position": {"enum": ["top-left", "top-right", "bottom-left", "bottom-right"]},
         "color": {"type": ["string", "null"], "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"},
+        "canvas_color": {
+          "description": "Obsidian Canvas colour index 1-6",
+          "oneOf": [
+            {"type": "integer", "minimum": 1, "maximum": 6},
+            {"type": "string", "pattern": "^[1-6]$"},
+            {"type": "null"}
+          ]
+        },
         "fill": {"type": ["string", "null"], "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"},
         "x": {"type": ["number", "null"], "minimum": -9007199254740991, "maximum": 9007199254740991},
         "y": {"type": ["number", "null"], "minimum": -9007199254740991, "maximum": 9007199254740991},

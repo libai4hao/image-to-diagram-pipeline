@@ -11,6 +11,8 @@ from typing import Any
 
 from PIL import Image, ImageOps
 
+from .imageutil import flatten_to_rgb
+
 RATIO_TEST = 0.72
 MAX_INPUT_BYTES = 50 * 1024 * 1024
 MAX_INPUT_PIXELS = 40_000_000
@@ -42,12 +44,7 @@ def _load_flattened(path: Path) -> Image.Image:
     """
     _preflight_image(path)
     with Image.open(path) as source:
-        image = ImageOps.exif_transpose(source)
-        if image.mode == "RGB":
-            return image.copy()
-        rgba = image.convert("RGBA")
-        backdrop = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
-        return Image.alpha_composite(backdrop, rgba).convert("RGB")
+        return flatten_to_rgb(ImageOps.exif_transpose(source))
 
 
 def filter_ratio_matches(pairs: Sequence[Sequence[Any]], ratio: float = RATIO_TEST) -> list[Any]:

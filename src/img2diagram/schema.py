@@ -90,6 +90,14 @@ def _valid_canvas_color(value: Any) -> bool:
     return isinstance(value, str) and bool(_CANVAS_COLOR.fullmatch(value.strip()))
 
 
+def _valid_edge_color(value: Any) -> bool:
+    """JSON Canvas edge colours: a preset ``"1"``..``"6"`` or a ``#RGB``/``#RRGGBB`` hex string."""
+    if not isinstance(value, str):
+        return False
+    stripped = value.strip()
+    return bool(_CANVAS_COLOR.fullmatch(stripped) or _HEX_COLOR.fullmatch(stripped))
+
+
 def _validate_node(index: int, node: Any, seen_ids: set[str]) -> None:
     if not isinstance(node, dict):
         raise GraphValidationError(f"nodes[{index}] must be an object")
@@ -141,8 +149,8 @@ def _validate_edge(index: int, edge: Any, ids: set[str]) -> None:
     if directed is not None and not isinstance(directed, bool):
         raise GraphValidationError(f"edges[{index}].directed must be a boolean")
     color = edge.get("color")
-    if color is not None and not isinstance(color, str):
-        raise GraphValidationError(f"edges[{index}].color must be a string")
+    if color is not None and not _valid_edge_color(color):
+        raise GraphValidationError(f"edges[{index}].color must be a Canvas colour 1-6 or a hex colour")
 
 
 def _validate_quadrant(index: int, quadrant: Any, seen_ids: set[str], seen_positions: set[str]) -> None:
@@ -166,6 +174,9 @@ def _validate_quadrant(index: int, quadrant: Any, seen_ids: set[str], seen_posit
         value = quadrant.get(field)
         if value is not None and safe_hex_color(value, "") == "":
             raise GraphValidationError(f"quadrants[{index}].{field} must be a hex colour")
+    canvas_value = quadrant.get("canvas_color")
+    if canvas_value is not None and not _valid_canvas_color(canvas_value):
+        raise GraphValidationError(f"quadrants[{index}].canvas_color must be a Canvas colour 1-6")
     for field in ("x", "y"):
         value = quadrant.get(field)
         if value is not None and not _is_finite_number(value):

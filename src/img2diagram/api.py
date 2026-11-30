@@ -21,9 +21,7 @@ from .pipeline import (
     InputError,
     PipelineConfig,
     PipelineError,
-    collect_warnings,
     normalise_formats,
-    render_graph,
 )
 from .registry import DEFAULT_REGISTRY
 
@@ -149,16 +147,21 @@ def create_app(
     def render_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
         graph = payload.get("graph")
         formats = payload.get("formats", ["canvas", "mermaid"])
+        if not isinstance(graph, dict):
+            raise HTTPException(status_code=422, detail="graph must be a JSON object")
+        if not isinstance(formats, (str, list)) or (
+            isinstance(formats, list) and not all(isinstance(f, str) for f in formats)
+        ):
+            raise HTTPException(status_code=422, detail="formats must be a string or a list of strings")
         try:
-            render_warnings: list[str] = []
-            artifacts = render_graph(graph, formats, warnings=render_warnings, registry=engine.registry)
-            return {
-                "graph": graph,
-                "artifacts": artifacts,
-                "warnings": collect_warnings(graph) + render_warnings,
-            }
-        except Exception as exc:
+            # engine.render plans the layout once and merges layout + renderer warnings.
+            result = engine.render(graph, formats=formats)
+        except PipelineError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception:
+            logger.exception("Unhandled error while rendering a diagram")
+            raise HTTPException(status_code=500, detail="Internal server error") from None
+        return {"graph": graph, "artifacts": result.artifacts, "warnings": result.warnings}
 
     @app.post("/v1/diagrams/convert")
     async def convert_endpoint(

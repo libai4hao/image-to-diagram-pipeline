@@ -19,8 +19,15 @@ SIDES = ("right", "bottom", "left", "top")
 _OPPOSITE = {"right": "left", "left": "right", "top": "bottom", "bottom": "top"}
 
 
-def find_back_edges(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> set[int]:
-    """Deterministic DFS (input order) marking edges that close a cycle."""
+def _dfs_edges(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> tuple[set[int], dict[int, tuple[str, str]]]:
+    """Deterministic DFS (input order).
+
+    Returns ``(back_edges, traversal)``. ``traversal[i]`` is the direction in
+    which edge ``i`` was first walked. For directed edges that is the stored
+    direction; for undirected edges it is the DFS direction, which is what the
+    ranking step must use: an undirected edge stored ancestor->descendant but
+    discovered descendant->ancestor would otherwise be "reversed" into a cycle.
+    """
     outgoing: dict[str, list[int]] = {node["id"]: [] for node in nodes}
     for index, edge in enumerate(edges):
         outgoing[edge["from"]].append(index)
@@ -28,6 +35,7 @@ def find_back_edges(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) ->
             outgoing[edge["to"]].append(index)
     color = {node["id"]: 0 for node in nodes}  # 0 white, 1 gray, 2 black
     back: set[int] = set()
+    traversal: dict[int, tuple[str, str]] = {}
     for node in nodes:
         if color[node["id"]] != 0:
             continue
@@ -46,12 +54,36 @@ def find_back_edges(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) ->
             if edge_index == parent_edge and not edge.get("directed", True):
                 continue
             target = edge["to"] if edge["from"] == current else edge["from"]
+            traversal.setdefault(edge_index, (current, target))
             if color[target] == 1:
                 back.add(edge_index)
             elif color[target] == 0:
                 color[target] = 1
                 stack.append((target, 0, edge_index))
-    return back
+    return back, traversal
+
+
+def find_back_edges(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> set[int]:
+    """Deterministic DFS (input order) marking edges that close a cycle."""
+    return _dfs_edges(nodes, edges)[0]
+
+
+def _rank_edges(
+    edges: list[dict[str, Any]], back: set[int], traversal: dict[int, tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """Edges oriented for ranking: a DAG, with self-loops left out.
+
+    A self-loop adds one to its own in-degree that can never be released, so
+    the node (and everything below it) would never be layered. Self-loops are
+    drawn by the side-assignment step and carry no rank information.
+    """
+    ranked: list[tuple[str, str]] = []
+    for index, edge in enumerate(edges):
+        if edge["from"] == edge["to"]:
+            continue
+        source, target = traversal.get(index, (edge["from"], edge["to"]))
+        ranked.append((target, source) if index in back else (source, target))
+    return ranked
 
 
 def rank_levels(ids: list[str], rank_edges: list[tuple[str, str]]) -> dict[str, int]:
@@ -173,13 +205,15 @@ def _auto_boxes(
     direction: str,
     options: LayoutOptions,
     back: set[int],
+    traversal: dict[int, tuple[str, str]] | None = None,
 ) -> tuple[dict[str, Box], dict[str, int], str, dict[int, list[str]]]:
     """Ideal automatic placement (layered or grid) before pinning."""
     ids = [node["id"] for node in nodes]
     origin_x, origin_y = options.origin
     grid_gx, grid_gy = options.grid_gutter
-    ratio = len(back) / len(edges) if edges else 0.0
-    if back and ratio > options.cycle_backedge_ratio:
+    real_back = {index for index in back if edges[index]["from"] != edges[index]["to"]}
+    ratio = len(real_back) / len(edges) if edges else 0.0
+    if real_back and ratio > options.cycle_backedge_ratio:
         max_w = max(w for w, _ in sizes.values())
         max_h = max(h for _, h in sizes.values())
         columns = max(1, math.ceil(math.sqrt(len(nodes))))
@@ -193,12 +227,7 @@ def _auto_boxes(
         }
         return boxes, dict.fromkeys(ids, 0), "grid", {0: ids}
 
-    rank_edges: list[tuple[str, str]] = []
-    for index, edge in enumerate(edges):
-        if index in back:
-            rank_edges.append((edge["to"], edge["from"]))
-        else:
-            rank_edges.append((edge["from"], edge["to"]))
+    rank_edges = _rank_edges(edges, back, traversal or {})
     levels = rank_levels(ids, rank_edges)
     layers: dict[int, list[str]] = {}
     for node_id in ids:
@@ -386,13 +415,13 @@ def plan_layered(
     if direction not in DIRECTIONS:
         direction = "LR"
     sizes = _node_boxes(nodes, options, measurer)
-    back = find_back_edges(nodes, edges)
+    back, traversal = _dfs_edges(nodes, edges)
     positioned = [node.get("x") is not None or node.get("y") is not None for node in nodes]
     coverage = "all" if all(positioned) else "none" if not any(positioned) else "partial"
     strategy = _resolve_strategy(coverage, options)
     warnings: list[str] = []
 
-    ideal, levels, auto_strategy, _order = _auto_boxes(nodes, edges, sizes, direction, options, back)
+    ideal, levels, auto_strategy, _order = _auto_boxes(nodes, edges, sizes, direction, options, back, traversal)
     horizontal = direction in {"LR", "RL"}
     _, gutter_cross = options.gutters(direction)
 

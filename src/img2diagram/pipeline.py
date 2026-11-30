@@ -8,7 +8,6 @@ modules unless they are developing a custom renderer.
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import logging
 import math
@@ -27,6 +26,7 @@ from .extract import (
     ExtractTimeout,
     _preflight_image,
     extract_graph,
+    extraction_fingerprint,
 )
 from .fsutil import write_text_atomic
 from .layout import DiagramLayout, LayoutOptions, layout
@@ -155,7 +155,9 @@ def slugify(value: str) -> str:
 _slug = slugify
 
 
-def collect_warnings(graph: Mapping[str, Any], *, plan: DiagramLayout | None = None) -> list[str]:
+def collect_warnings(
+    graph: Mapping[str, Any], *, plan: DiagramLayout | None = None, with_layout: bool = True
+) -> list[str]:
     """Turn extraction uncertainties and layout compromises into user-visible warnings.
 
     Layout degradations (grid fallback, back edges, pinned coordinates, manual
@@ -172,6 +174,8 @@ def collect_warnings(graph: Mapping[str, Any], *, plan: DiagramLayout | None = N
             warnings.append(f"{len(undirected)} 条无向边按无箭头连接渲染")
     if plan is not None:
         warnings.extend(plan.warnings)
+        return warnings
+    if not with_layout:
         return warnings
     try:
         warnings.extend(layout(dict(graph)).warnings)
@@ -205,7 +209,10 @@ def reconcile(
         graph["title"] = title
         warnings.append("标题已按请求覆盖")
     if direction and graph.get("kind") in {"process", "graph"}:
+        previous = graph.get("direction")
         graph["direction"] = direction
+        if previous is not None and previous != direction:
+            warnings.append(f"方向已按请求覆盖：{previous} → {direction}")
     if graph.get("kind") == "mindmap":
         siblings: dict[Any, list[dict[str, Any]]] = {}
         for node in graph.get("nodes", []):
@@ -434,7 +441,7 @@ class DiagramPipeline:
             graph=dict(graph),
             artifacts=artifacts,
             output_paths=paths,
-            warnings=collect_warnings(graph, plan=plan) + render_warnings,
+            warnings=collect_warnings(graph, plan=plan, with_layout=plan is not None) + render_warnings,
         )
 
     def run(
@@ -484,7 +491,6 @@ class DiagramPipeline:
         cache_hit = False
         if self.cache is not None:
             from .cache import cache_key
-            from .extract import SYSTEM_PROMPT
 
             if len(paths) > MAX_IMAGES:
                 raise InputError(f"At most {MAX_IMAGES} images per request are supported")
@@ -505,15 +511,15 @@ class DiagramPipeline:
                 direction=direction,
                 matrix_type=matrix_type,
                 base_url=base_url,
-                prompt_hash=hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest(),
+                prompt_hash=extraction_fingerprint(),
             )
             if not force_refresh:
-                graph = self.cache.get(key)
+                graph = self._cache_get(key)
                 cache_hit = graph is not None
                 if graph is None:
                     # A burst of identical requests must pay for one extraction only.
                     with self._singleflight.key(key):
-                        graph = self.cache.get(key)
+                        graph = self._cache_get(key)
                         cache_hit = graph is not None
                         if graph is None:
                             graph, hints = self._extract_one(
@@ -545,6 +551,22 @@ class DiagramPipeline:
             graph_path = save_graph(graph, output_root / "graph.json")
             result.graph_path = str(graph_path.resolve())
         return result
+
+    def _cache_get(self, key: str) -> dict[str, Any] | None:
+        """Cache read that treats an unparseable-as-graph entry as a miss.
+
+        Without this a corrupt (or schema-stale) entry fails every run until
+        its TTL expires; as a miss it is simply overwritten by the fresh result.
+        """
+        graph = self.cache.get(key)
+        if graph is None:
+            return None
+        try:
+            validate_graph(graph)
+        except (ValueError, TypeError):
+            logger.warning("ignoring invalid cache entry %s…", key[:12])
+            return None
+        return graph
 
     def _extract_one(
         self,
