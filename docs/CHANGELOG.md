@@ -10,7 +10,10 @@
 - **布局选项统一为 JSON**：`LayoutOptions.to_dict()` / `LayoutOptions.from_dict()`（未知键、类型错误、越界值直接报错，不静默退回默认几何）；`pipeline.render/run`、`render_graph`、`layout` 都接受 dict。
 - **三个入口补齐 0.5.0 的 `density` 能力**：CLI 新增 `--layout`（JSON 或 `@file.json`）、`--direction`、`--matrix-type`；HTTP `/render` 接受 `layout`，`/convert` 接受 `layout`/`direction`/`matrix_type`；Manifest 支持 `layout`（所有任务）与 `direction`/`matrix_type`/`force_refresh`（图片任务）。
 - **校验前置**：布局选项与请求意图在付费调用之前解析——CLI 直接 exit 2，HTTP `/render` 返回 422、`/convert` 返回 400（此前 `/convert` 的 `InputError` 被兜底成 422，与文档写的「400 = 参数非法」不符），Python 抛 `InputError`。
-- **测试**：新增 `tests/test_extractor_seam.py` 与 `tests/test_layout_options_json.py`（共 42 条），覆盖注入、缓存装饰器、JSON 契约、CLI/HTTP/Manifest 三入口一致性；`test_architecture.py` 的并发/缓存用例改为注入假 extractor。298 → 340，`ruff check` 与 `ruff format --check` 干净。
+- **并发状态不再是导入期全局量**：新增 `UpstreamLimiter(limit, queue_timeout)`，持有自己的信号量并统计在飞数量；`from_env()` 在**构造时**读 `IMG2DIAGRAM_MAX_CONCURRENCY`/`IMG2DIAGRAM_QUEUE_TIMEOUT`。`VisionExtractor(config, limiter=...)` 可注入，`extract_graph(..., limiter=..., wait=...)` 可显式传入，同进程的两个 pipeline 因此可以有不同上限。
+- **HTTP 准入改为非阻塞**：`/convert` 以 `slot_wait=0` 申请上游槽位，满员立刻 `503 + Retry-After`，不再占着线程池线程排队最长 30 秒——突发的转换请求不再饿死 `/render`、`/health`。
+- **错误可按可重试性分流**：`ExtractionError` 新增 `retryable` 与 `status_code`，`ExtractionTimeout` / `ExtractionBusy` 天然 `retryable=True`；上游 429/5xx/网络中断标记可重试，401/403/404 与 kind 不符标记不可重试。`/convert` 把上游状态码放进 `X-Upstream-Status`，可重试失败带 `Retry-After`，上游 429 映射为 `503 + Retry-After: 10`。
+- **测试**：新增 `tests/test_extractor_seam.py` 与 `tests/test_layout_options_json.py`（共 42 条），以及 `tests/test_concurrency_and_errors.py`（28 条：limiter 生命周期、注入链路、状态码→可重试映射、HTTP 快速 503 与响应头），覆盖注入、缓存装饰器、JSON 契约、CLI/HTTP/Manifest 三入口一致性；`test_architecture.py` 的并发/缓存用例改为注入假 extractor 与 limiter。298 → 368，`ruff check` 与 `ruff format --check` 干净。
 - 版本号 0.5.1 → 0.6.0。
 
 ## Unreleased - 布局正确性与接缝缺陷复核

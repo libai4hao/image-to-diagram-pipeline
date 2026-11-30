@@ -175,11 +175,11 @@ config, provenance = PipelineConfig.from_sources(
 
 缓存只存通过校验的 graph JSON，键为 sha256(带长度边界的图片字节 + 规范化参数)，参数包含抽取指纹（`extraction_fingerprint()`：system prompt、用户侧指令模板、`MAX_EDGE`/`MAX_TOKENS` 一起哈希）、`kind`、`title`、`direction`、`matrix_type` 以及实际生效的端点和模型，因此改动提示词、图像上限或请求约束都不会命中旧结果；命中时先重新校验，坏条目按未命中处理并被新结果覆盖。渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 Windows 下为 `%LOCALAPPDATA%\img2diagram\Cache`、其他平台为 `$XDG_CACHE_HOME/img2diagram`（未设置时为 `~/.cache/img2diagram`），可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。长期运行的机器不会让缓存无限增长：写入时先删过期条目（`IMG2DIAGRAM_CACHE_TTL`，默认 30 天），再按最旧优先淘汰到 `IMG2DIAGRAM_CACHE_MAX_ENTRIES`（默认 512）以内，两项都设 0 表示不限制；清理只针对缓存根目录下的 `*.json`，读命中不走目录扫描。同一进程内，同键并发请求由 `CachingExtractor` 合并成一次上游调用，其余请求等锁后直接读缓存；锁表只淘汰空闲锁，不会移除仍在使用的锁。
 
-并发护栏：进程内信号量限制同时上游调用数（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2），排队上限由 `IMG2DIAGRAM_QUEUE_TIMEOUT`（默认 30s）控制，超时返回 503 + `Retry-After`；单次请求最多 4 张图、单文件不超过 50 MiB、总像素上限 40MP、长边超过 2048 先缩放再发送、上游 `max_tokens` 上限 8192、响应体不超过 4 MiB。所有重试共享同一个超时截止时间。
+并发护栏由 `UpstreamLimiter` 承担：同时上游调用数（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2）、排队上限（`IMG2DIAGRAM_QUEUE_TIMEOUT`，默认 30s）。limiter 是显式对象，`UpstreamLimiter(limit, queue_timeout)` 可自建，`VisionExtractor(config, limiter=...)` 可注入，因此同进程里两个 pipeline 可以有不同上限，测试也不必和全局状态打交道；省略时用 `UpstreamLimiter.from_env()`，并在**构造时**（而不是导入时）读环境变量。`slot(wait=0)` 非阻塞，满员立刻抛 `ExtractBusy`；HTTP `/convert` 正是用它做准入，饱和时直接 503 + `Retry-After`，不再占着线程池线程排队。单次请求最多 4 张图、单文件不超过 50 MiB、总像素上限 40MP、长边超过 2048 先缩放再发送、上游 `max_tokens` 上限 8192、响应体不超过 4 MiB。所有重试共享同一个超时截止时间。
 
 注册表：`RendererRegistry` 为实例（`child()` 继承、`freeze()` 冻结快照），HTTP 启动时冻结子副本。`RendererSpec` 字段为 `name`、`extension`、`render`、`builtin`、`wants_layout`（`True` 时以 `render(graph, layout)` 调用）、`accepts_warnings`（`True` 时以 `render(graph, warnings=list)` 调用）。entry-point 插件（组名 `img2diagram.renderers`）惰性加载，单个插件失败只记入 `load_errors`，在被请求时才报错，其余格式不受影响。模块级的 `register_renderer` / `unregister_renderer` / `list_renderers` 是进程级便利接口，转调 `DEFAULT_REGISTRY`，签名与行为不变；需要隔离的服务应自己持有 `RendererRegistry` 实例。
 
-环境变量在进程内首次读取后缓存（`IMG2DIAGRAM_MAX_CONCURRENCY`、`IMG2DIAGRAM_QUEUE_TIMEOUT` 在导入时读取），改值需要重启进程。
+环境变量在进程内首次读取后缓存：`IMG2DIAGRAM_MAX_CONCURRENCY`、`IMG2DIAGRAM_QUEUE_TIMEOUT` 在构造 `UpstreamLimiter` 时读取（默认 pipeline 在创建时构造），改值需要重启进程或新建 pipeline。
 
 ## 命令行：作为现有任务的子进程
 
@@ -279,26 +279,31 @@ img2diagram serve --host 127.0.0.1 --port 8765
 - `matrix_type`：可选，`generic` 或 `swot`（matrix 生效）
 - `layout`：可选，布局选项的 JSON 字符串，例如 `{"density": "node"}`；解析或校验失败返回 `400`
 
-响应包含 `graph`、各格式 artifact 文本和 `warnings`。视觉模型调用是同步阻塞的，路由内通过 `run_in_threadpool` 交给线程池执行，避免并发请求互相堵住事件循环；调用方负责将结果写到自己的存储。
+响应包含 `graph`、各格式 artifact 文本和 `warnings`。视觉模型调用是同步阻塞的，路由内通过 `run_in_threadpool` 交给线程池执行，避免并发请求互相堵住事件循环；调用方负责将结果写到自己的存储。上游槽位以非阻塞方式申请：并发满时立刻返回 `503` 与 `Retry-After`，不会让 `/convert` 占着线程排队几十秒、把 `/render`、`/health` 这些廉价端点饿死。
 
 **安全边界：** 默认只绑定 `127.0.0.1`。`img2diagram serve` 在未设置 `IMG2DIAGRAM_SERVICE_TOKEN` 时拒绝绑定非 loopback 地址，避免把计费模型变成开放代理。不要直接把无认证服务暴露到公网；远程部署前应增加身份认证、访问控制、请求体限制、速率限制和 HTTPS。视觉模型 API Key 只放在服务端环境变量，不能由浏览器或客户端传入。
 
-**部署局限：** 并发信号量是每进程一份，多 worker 部署时总并发 = workers × `IMG2DIAGRAM_MAX_CONCURRENCY`，请在 nginx 用 `limit_req` 兜底（例如 `limit_req_zone $binary_remote_addr zone=diagram:10m rate=2r/s;` 加 `limit_req zone=diagram burst=4 nodelay;`）。线程池里的上游调用无法被客户端断开取消，只能靠 `timeout` 兜底。
+**部署局限：** 每个 `UpstreamLimiter` 只约束自己所在的进程，多 worker 部署时总并发 = workers × `IMG2DIAGRAM_MAX_CONCURRENCY`，请在 nginx 用 `limit_req` 兜底（例如 `limit_req_zone $binary_remote_addr zone=diagram:10m rate=2r/s;` 加 `limit_req zone=diagram burst=4 nodelay;`）。线程池里的上游调用无法被客户端断开取消，只能靠 `timeout` 兜底。
 
 ## 错误处理
 
 稳定异常基类为 `PipelineError`，包含 `InputError`、`ExtractionError`（超时为其子类 `ExtractionTimeout`）和 `RenderingError`。文件路径、模型网络和结构校验错误都会向调用方抛出异常；调用方应记录任务 ID、输入来源和错误内容，不要静默吞错。
 
+`ExtractionError` 带两个分类字段，调用方不必解析文案就能决定是否重试：`retryable`（上游 429/5xx、网络中断、超时为 `True`；401/403/404、返回类型不符为 `False`）与 `status_code`（有上游 HTTP 响应时的状态码，否则 `None`）。`ExtractionTimeout`、`ExtractionBusy` 天然 `retryable=True`。
+
 `formats`、`kind` 等廉价参数在调用视觉模型之前校验：格式写错（例如 `canvs`）会立刻抛 `InputError`，不会先产生一次计费请求。
 
 HTTP 层的状态码约定：
 
-- `400`：请求参数或格式非法（`formats` 未知、文件为空、convert 的 `layout` 无法解析）
+- `400`：请求参数或格式非法（`formats` 未知、文件为空、`kind`/`direction`/`matrix_type` 取值不对、convert 的 `layout` 无法解析）
 - `401`：Bearer Token 缺失或不匹配
 - `413`：请求体超过 8 MiB（render）或 64 MiB（convert），或单文件超过 20 MiB / 总量超过 60 MiB
 - `422`：Graph JSON 结构校验失败，或 `layout` 选项非法（render）
 - `502`：上游视觉模型返回错误（只返回状态码和脱敏端点，不回显响应体或凭据）
-- `504`：上游视觉模型超时
+- `503`：本进程上游并发已满（`Retry-After: 5`），或上游限流 HTTP 429（`Retry-After: 10`）
+- `504`：上游视觉模型超时（`Retry-After: 5`）
+
+`/convert` 会把上游状态码放在 `X-Upstream-Status` 响应头里；可重试的失败同时带 `Retry-After`。客户端应按头退避，不要靠重试 401/403。
 - `500`：未预期异常，只返回 `Internal server error`，详细信息仅记录在服务端日志
 
 `PipelineResult` 包含 `graph`、`artifacts`、`output_paths`、`graph_path`、`merged_image`、`merge_offset` 和 `warnings`；`to_dict(include_artifacts=False)` 可用于日志或 HTTP 响应。

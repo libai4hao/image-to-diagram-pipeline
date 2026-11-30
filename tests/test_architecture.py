@@ -321,19 +321,11 @@ def test_pipeline_run_uses_cache_and_force_refresh(tmp_path):
 
 
 # ------------------------------------------------------- concurrency & budget
-def test_upstream_busy_raises_when_saturated(tmp_path, monkeypatch):
+def test_upstream_busy_raises_when_saturated(tmp_path):
     image = _png(tmp_path / "in.png")
-    monkeypatch.setattr(ex, "_QUEUE_TIMEOUT", 0.0)
-    monkeypatch.setenv("OPENAI_MODEL", "m")
-    monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:9/v1")
-    for _ in range(ex._MAX_CONCURRENCY):
-        ex._UPSTREAM_SEM.acquire()
-    try:
-        with pytest.raises(ex.ExtractBusy):
-            ex.extract_graph([image])
-    finally:
-        for _ in range(ex._MAX_CONCURRENCY):
-            ex._UPSTREAM_SEM.release()
+    limiter = ex.UpstreamLimiter(limit=1, queue_timeout=0)
+    with limiter.slot(), pytest.raises(ex.ExtractBusy):
+        ex.extract_graph([image], model="m", base_url="http://127.0.0.1:9/v1", limiter=limiter)
 
 
 def test_image_count_budget(tmp_path):

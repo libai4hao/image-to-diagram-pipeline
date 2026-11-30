@@ -23,7 +23,9 @@ from .extract import (
     MAX_IMAGES,
     MAX_TOTAL_PIXELS,
     ExtractBusy,
+    ExtractError,
     ExtractTimeout,
+    UpstreamLimiter,
     _preflight_image,
     extract_graph,
     extraction_fingerprint,
@@ -49,15 +51,32 @@ class InputError(PipelineError):
 
 
 class ExtractionError(PipelineError):
-    """Raised when graph extraction fails."""
+    """Raised when graph extraction fails.
+
+    ``retryable`` says whether another attempt can plausibly succeed (upstream
+    429/5xx, network, timeout) or would only spend money again (401/403/404,
+    kind mismatch). ``status_code`` is the upstream HTTP status when known, so
+    adapters can surface it without parsing the message.
+    """
+
+    def __init__(self, message: str = "", *, status_code: int | None = None, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.retryable = retryable
 
 
 class ExtractionTimeout(ExtractionError):
     """Raised when the vision endpoint does not answer within the configured timeout."""
 
+    def __init__(self, message: str = "", *, status_code: int | None = None) -> None:
+        super().__init__(message, status_code=status_code, retryable=True)
+
 
 class ExtractionBusy(ExtractionError):
     """Raised when the per-process upstream concurrency limit is saturated."""
+
+    def __init__(self, message: str = "", *, status_code: int | None = None) -> None:
+        super().__init__(message, status_code=status_code, retryable=True)
 
 
 class RenderingError(PipelineError):
@@ -329,8 +348,9 @@ def _check_plan_matches(plan: DiagramLayout, graph: Mapping[str, Any]) -> None:
 class ExtractRequest:
     """One extraction: the images plus every intent the caller pinned down.
 
-    This is also the cache-key material, so adding a field here means a new key
-    (and therefore a fresh paid call) for requests that set it.
+    ``images``/``title``/``kind``/``direction``/``matrix_type`` are the cache-key
+    material, so adding a semantic field here means a new key. ``force_refresh``
+    and ``slot_wait`` are control fields and stay out of the key.
     """
 
     images: tuple[Path, ...]
@@ -339,6 +359,7 @@ class ExtractRequest:
     direction: str | None = None
     matrix_type: str | None = None
     force_refresh: bool = False
+    slot_wait: float | None = None
 
 
 @dataclass
@@ -387,8 +408,11 @@ def _validate_request(request: ExtractRequest) -> str:
 class VisionExtractor:
     """Default extractor: one call to an OpenAI-compatible multimodal endpoint."""
 
-    def __init__(self, config: PipelineConfig | None = None) -> None:
+    def __init__(self, config: PipelineConfig | None = None, limiter: UpstreamLimiter | None = None) -> None:
         self.config = config or PipelineConfig()
+        # Built here rather than at import time, so limits are read when the
+        # process is actually configured and two pipelines can differ.
+        self.limiter = limiter if limiter is not None else UpstreamLimiter.from_env()
 
     def extract(self, request: ExtractRequest) -> Extraction:
         paths = list(request.images)
@@ -403,11 +427,15 @@ class VisionExtractor:
                 model=self.config.model,
                 timeout=self.config.timeout,
                 verify_tls=self.config.verify_tls,
+                limiter=self.limiter,
+                wait=request.slot_wait,
             )
         except ExtractTimeout as exc:
-            raise ExtractionTimeout(str(exc)) from exc
+            raise ExtractionTimeout(str(exc), status_code=exc.status) from exc
         except ExtractBusy as exc:
             raise ExtractionBusy(str(exc)) from exc
+        except ExtractError as exc:
+            raise ExtractionError(str(exc), status_code=exc.status, retryable=exc.retryable) from exc
         except Exception as exc:
             if isinstance(exc, PipelineError):
                 raise
@@ -573,14 +601,20 @@ class DiagramPipeline:
         direction: str | None = None,
         matrix_type: str | None = None,
         warnings: list[str] | None = None,
+        slot_wait: float | None = None,
     ) -> dict[str, Any]:
-        """One-shot extraction that bypasses the cache (``run`` adds caching on top)."""
+        """One-shot extraction that bypasses the cache (``run`` adds caching on top).
+
+        ``slot_wait=0`` fails fast with :class:`ExtractionBusy` instead of
+        queueing for an upstream slot — what the HTTP adapter uses.
+        """
         request = ExtractRequest(
             tuple(Path(path) for path in images),
             title=title,
             kind=kind,
             direction=direction,
             matrix_type=matrix_type,
+            slot_wait=slot_wait,
         )
         _validate_request(request)
         extraction = self.extractor.extract(request)

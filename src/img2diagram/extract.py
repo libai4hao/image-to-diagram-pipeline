@@ -13,7 +13,8 @@ import os
 import re
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -55,37 +56,124 @@ _FENCE = re.compile(r"^(?:```(?:json)?)?\s*(.*?)\s*(?:```)?$", re.DOTALL | re.IG
 
 
 class ExtractError(RuntimeError):
-    """Extraction failed: upstream error, unusable payload or malformed JSON."""
+    """Extraction failed: upstream error, unusable payload or malformed JSON.
+
+    ``retryable`` tells the caller whether another attempt can plausibly succeed
+    (429 / 5xx / network / timeout) or would only burn another paid call
+    (401, 403, 404, schema mismatch). ``status`` carries the upstream HTTP status
+    when there was one, so adapters can report it instead of parsing a sentence.
+    """
+
+    def __init__(self, message: str = "", *, status: int | None = None, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.status = status
+        self.retryable = retryable
 
 
 class ExtractTimeout(ExtractError):
     """The vision endpoint did not answer within the configured timeout."""
 
+    def __init__(self, message: str = "") -> None:
+        super().__init__(message, retryable=True)
+
 
 class ExtractBusy(ExtractError):
     """Too many concurrent upstream calls; the caller should retry later."""
 
+    def __init__(self, message: str = "") -> None:
+        super().__init__(message, retryable=True)
+
 
 # Per-process cap on simultaneous paid upstream calls. With N workers the total
 # concurrency is N * IMG2DIAGRAM_MAX_CONCURRENCY; put nginx limit_req in front.
-def _env_int(name: str, default: int, minimum: int) -> int:
+DEFAULT_MAX_CONCURRENCY = 2
+DEFAULT_QUEUE_TIMEOUT = 30.0
+
+
+def _env_int(name: str, default: int, minimum: int, env: Mapping[str, str]) -> int:
     try:
-        return max(minimum, int(os.getenv(name, str(default))))
+        return max(minimum, int(env.get(name, str(default))))
     except ValueError:
         return default
 
 
-def _env_nonnegative_float(name: str, default: float) -> float:
+def _env_nonnegative_float(name: str, default: float, env: Mapping[str, str]) -> float:
     try:
-        value = float(os.getenv(name, str(default)))
+        value = float(env.get(name, str(default)))
     except ValueError:
         return default
     return value if math.isfinite(value) and value >= 0 else default
 
 
-_MAX_CONCURRENCY = _env_int("IMG2DIAGRAM_MAX_CONCURRENCY", 2, 1)
-_UPSTREAM_SEM = threading.BoundedSemaphore(_MAX_CONCURRENCY)
-_QUEUE_TIMEOUT = _env_nonnegative_float("IMG2DIAGRAM_QUEUE_TIMEOUT", 30)
+class UpstreamLimiter:
+    """Bounded admission for paid calls, explicit instead of import-time state.
+
+    A limiter instance owns its semaphore, so two pipelines in one process (a
+    test next to a batch run, a server next to a CLI) do not share a hidden
+    global, and the limits are read when the limiter is built rather than when
+    the module is imported. ``slot(wait=0)`` answers immediately instead of
+    parking the caller for the whole queue timeout, which is what an HTTP
+    adapter wants: reject fast, let the client retry.
+    """
+
+    def __init__(self, limit: int = DEFAULT_MAX_CONCURRENCY, queue_timeout: float = DEFAULT_QUEUE_TIMEOUT) -> None:
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            raise ValueError("limit must be an integer of at least 1")
+        if not math.isfinite(queue_timeout) or queue_timeout < 0:
+            raise ValueError("queue_timeout must be a non-negative finite number")
+        self.limit = limit
+        self.queue_timeout = float(queue_timeout)
+        self._slots = threading.BoundedSemaphore(limit)
+        self._state = threading.Lock()
+        self._in_flight = 0
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> UpstreamLimiter:
+        env = os.environ if env is None else env
+        return cls(
+            _env_int("IMG2DIAGRAM_MAX_CONCURRENCY", DEFAULT_MAX_CONCURRENCY, 1, env),
+            _env_nonnegative_float("IMG2DIAGRAM_QUEUE_TIMEOUT", DEFAULT_QUEUE_TIMEOUT, env),
+        )
+
+    @property
+    def in_flight(self) -> int:
+        with self._state:
+            return self._in_flight
+
+    @property
+    def available(self) -> int:
+        return self.limit - self.in_flight
+
+    @contextmanager
+    def slot(self, wait: float | None = None) -> Iterator[None]:
+        """Hold one slot; ``wait=None`` uses the configured queue timeout."""
+        budget = self.queue_timeout if wait is None else max(0.0, float(wait))
+        if not self._slots.acquire(timeout=budget):
+            raise ExtractBusy(f"Upstream concurrency limit ({self.limit}) reached; retry shortly")
+        with self._state:
+            self._in_flight += 1
+        try:
+            yield
+        finally:
+            with self._state:
+                self._in_flight -= 1
+            self._slots.release()
+
+
+_DEFAULT_LIMITER: UpstreamLimiter | None = None
+_DEFAULT_LIMITER_LOCK = threading.Lock()
+
+
+def default_limiter() -> UpstreamLimiter:
+    """Process-wide limiter for callers that do not pass one (built on first use)."""
+    global _DEFAULT_LIMITER
+    if _DEFAULT_LIMITER is None:
+        with _DEFAULT_LIMITER_LOCK:
+            if _DEFAULT_LIMITER is None:
+                _DEFAULT_LIMITER = UpstreamLimiter.from_env()
+    return _DEFAULT_LIMITER
+
+
 MAX_IMAGES = 4
 MAX_TOTAL_PIXELS = 40_000_000
 MAX_EDGE = 2048
@@ -244,12 +332,22 @@ def _request_text(
         logger.warning("upstream %s timed out after %.1fs", endpoint, time.monotonic() - started)
         raise ExtractTimeout(f"Vision endpoint timed out after {timeout:g}s: {endpoint}") from exc
     except requests.HTTPError as exc:
-        status = getattr(response, "status_code", "unknown")
-        logger.warning("upstream %s rejected the request with HTTP %s", endpoint, status)
-        raise ExtractError(f"Vision endpoint rejected the request (HTTP {status}) at {endpoint}") from exc
+        raw_status = getattr(response, "status_code", None)
+        status = raw_status if isinstance(raw_status, int) else None
+        logger.warning("upstream %s rejected the request with HTTP %s", endpoint, raw_status)
+        # 401/403/404 will fail again the same way; 408/429/5xx are worth another
+        # attempt once the client backs off.
+        retryable = status is None or status in {408, 409, 425, 429} or 500 <= status <= 599
+        raise ExtractError(
+            f"Vision endpoint rejected the request (HTTP {raw_status}) at {endpoint}",
+            status=status,
+            retryable=retryable,
+        ) from exc
     except requests.RequestException as exc:
         logger.warning("upstream %s unreachable: %s", endpoint, type(exc).__name__)
-        raise ExtractError(f"Vision endpoint is unreachable at {endpoint} ({type(exc).__name__})") from exc
+        raise ExtractError(
+            f"Vision endpoint is unreachable at {endpoint} ({type(exc).__name__})", retryable=True
+        ) from exc
     finally:
         if response is not None and hasattr(response, "close"):
             response.close()
@@ -258,7 +356,8 @@ def _request_text(
         payload: Any = json.loads(text) if streamed or not hasattr(response, "json") else response.json()
         content = payload["choices"][0]["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError) as exc:
-        raise ExtractError(f"Vision endpoint returned an unexpected payload at {endpoint}") from exc
+        # Usually a proxy returning an HTML error page: transient, worth retrying.
+        raise ExtractError(f"Vision endpoint returned an unexpected payload at {endpoint}", retryable=True) from exc
     if not isinstance(content, str):
         raise ExtractError(f"Vision endpoint returned non-text content at {endpoint}")
     return content
@@ -356,12 +455,17 @@ def extract_graph(
     model: str | None = None,
     timeout: float = 300.0,
     verify_tls: bool = True,
+    limiter: UpstreamLimiter | None = None,
+    wait: float | None = None,
 ) -> dict[str, Any]:
     """Extract a graph using any OpenAI-compatible multimodal endpoint.
 
     Environment variables: OPENAI_BASE_URL, OPENAI_API_KEY, OPENAI_MODEL.
     Compatible local endpoints (for example, Ollama's OpenAI-compatible API)
     can be supplied through OPENAI_BASE_URL; they do not need a real API key.
+
+    ``limiter`` defaults to the process-wide one; ``wait`` overrides how long to
+    queue for a slot (``0`` fails fast with :class:`ExtractBusy`).
     """
     base_url = (base_url or os.getenv("OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL).rstrip("/")
     model = model or os.getenv("OPENAI_MODEL")
@@ -415,8 +519,7 @@ def extract_graph(
             "max_tokens": MAX_TOKENS,
         }
 
-    if not _UPSTREAM_SEM.acquire(timeout=_QUEUE_TIMEOUT):
-        raise ExtractBusy(f"Upstream concurrency limit ({_MAX_CONCURRENCY}) reached; retry shortly")
+    limiter = limiter if limiter is not None else default_limiter()
     started = time.monotonic()
     deadline = started + timeout
     logger.info(
@@ -427,7 +530,7 @@ def extract_graph(
         timeout,
         total_pixels,
     )
-    try:
+    with limiter.slot(wait):
         text = _request_text(
             url,
             headers,
@@ -466,8 +569,6 @@ def extract_graph(
                 graph = _decode_graph(text)
             except _InvalidGraphJSON as exc:
                 raise ExtractError(f"{exc} (retried once)") from exc
-    finally:
-        _UPSTREAM_SEM.release()
 
     logger.info(
         "extraction finished in %.1fs (kind=%s)",

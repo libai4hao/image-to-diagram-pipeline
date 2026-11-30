@@ -224,6 +224,8 @@ def create_app(
                         kind=kind,
                         direction=direction,
                         matrix_type=matrix_type,
+                        # 非阻塞准入：满员立刻 503，不占着线程池线程排 30 秒队
+                        slot_wait=0,
                     )
                 )
                 rendered = await run_in_threadpool(
@@ -241,12 +243,25 @@ def create_app(
             # the generic pipeline failure below.
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except ExtractionTimeout as exc:
-            raise HTTPException(status_code=504, detail=str(exc)) from exc
+            raise HTTPException(status_code=504, detail=str(exc), headers={"Retry-After": "5"}) from exc
         except ExtractionBusy as exc:
             return JSONResponse(status_code=503, content={"detail": str(exc)}, headers={"Retry-After": "5"})
         except ExtractionError as exc:
             # Upstream vision failure is a bad gateway, not a bad client request.
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            # `retryable` / the upstream status travel as headers so a client can
+            # back off without parsing the message.
+            headers = {}
+            if exc.status_code is not None:
+                headers["X-Upstream-Status"] = str(exc.status_code)
+            if exc.status_code == 429:
+                return JSONResponse(
+                    status_code=503,
+                    content={"detail": str(exc)},
+                    headers={**headers, "Retry-After": "10"},
+                )
+            if exc.retryable:
+                headers["Retry-After"] = "5"
+            raise HTTPException(status_code=502, detail=str(exc), headers=headers) from exc
         except PipelineError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except Exception:
