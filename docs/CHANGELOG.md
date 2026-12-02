@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased - 0.7.x 代码复核补丁
+
+外部复核（0.7.0，395 个用例为基线）的落地补丁：3 个产出错误结果或错误类型的缺陷、4 处静默降级，全部附回归用例，收口于 409。
+
+- **矩阵条目描述被二次转义**：`render_mermaid` 先把条目行拼好再整体 `_escape()`，导致描述里的 `<br/>` 与实体变成字面量 `&amp;lt;br/&amp;gt;`。现在只转义条目文本本身，已转义的描述直接拼接（与 flowchart 分支一致），并把恒真的能力判断收成模块级 `_MATRIX_ITEM_DESCRIPTION_INLINED`。
+- **校验与模型解析不一致**：`validate_graph` 按 `kind` 跳过不渲染的集合（mindmap 的 `edges`、matrix 的 `nodes`/`edges`），而 `Graph._parse()` 无条件解析整个文档，于是畸形但“用不到”的数组会在模型层抛 `KeyError`——`save_graph`、`Extraction` 构造、坏缓存条目重校验都只捕 `GraphValidationError`，缓存因此可能一直报错而不自愈。现在只要 `nodes`/`edges`/`quadrants` 出现在文档里就校验形状与引用；`Graph.from_dict` 另加兜底，把 `_parse` 的 `KeyError`/`TypeError`/`AttributeError` 统一转成 `GraphValidationError`。
+- **图片预算的错误类型取决于是否启用缓存**：超过 `MAX_IMAGES` 或像素预算时，带缓存抛 `InputError`（HTTP 400，付费前失败），不带缓存抛 `ExtractionError`（HTTP 502）。新增 `_validate_image_budget()`，由 `VisionExtractor` 与 `CachingExtractor.key_for` 共用，两条路径都在付费前抛 `InputError`；`_validate_request()` 保持与供应商无关（不要求图片可解码，注入 fixture 的自定义 extractor 不受影响）。
+- **罗盘布局静默退回双列堆叠**：分支卡片重叠时整图换成 `balanced`，所有卡片位置变化却没有任何告警。现在回退会写入「一级分支卡片重叠，已改用双列堆叠布局」；`fit="strict"` 下仍重叠也会告警并保留显式尺寸。
+- **平行无向边被误判为环**：同一对节点的两条无向边会让 DFS 从另一端把灰祖先认成环，`cycle_backedge_ratio` 随即触发网格布局并输出假的「检测到环状关系」。现在无向关系按无序点对去重：重复边既不进入邻接表也不进入排名图，真实无向环仍能被检出。
+- **矩阵在 `strict` 下从不告警**：分层与罗盘都会提示「文本超出显式高度」，矩阵缺失；现在按象限告警。
+- **HTTP `/convert` 硬编码 4 张图**：改为复用 `extract.MAX_IMAGES`，上限调整时不再两处漂移。
+- **`--show-config` 对未设置的密钥显示 `default (masked)`**：改为按取值判断，未设置时如实显示 `default (unset)`。
+- **测试**：新增 `tests/test_review_fixes_r2.py`（14 条：转义、两个校验器一致性、`_parse` 兜底、付费前预算、回退与 strict 告警、真假环、HTTP 上限、`--show-config`）；`test_public_api.py` 的两处占位字节改为真实 PNG，以匹配新的付费前解码。395 → 409，`ruff check` 与 `ruff format --check` 干净。
+
 ## Unreleased - graph 类型化（0.7.0）
 
 复核第三节的最后一项：graph 一直是无类型 dict，`validate_graph` 在一条渲染链路上被调用 2 次（`run()` 全链路更多），而 `int_field`、`canvas_color`、空文本判断这类防御代码散落在各渲染器与布局模块。这一节把这些收拢到一个校验一次、不可变的类型里。

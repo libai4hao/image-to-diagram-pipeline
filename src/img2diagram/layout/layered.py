@@ -29,9 +29,19 @@ def _dfs_edges(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> tupl
     discovered descendant->ancestor would otherwise be "reversed" into a cycle.
     """
     outgoing: dict[str, list[int]] = {node["id"]: [] for node in nodes}
+    # An undirected relation between two nodes is a single connection: a parallel
+    # duplicate adds no adjacency, so walking back from the other endpoint (where
+    # the ancestor is still grey) cannot look like a cycle the source never had.
+    undirected_pairs: set[frozenset[str]] = set()
     for index, edge in enumerate(edges):
+        undirected = not edge.get("directed", True)
+        if undirected and edge["to"] != edge["from"]:
+            pair = frozenset((edge["from"], edge["to"]))
+            if pair in undirected_pairs:
+                continue
+            undirected_pairs.add(pair)
         outgoing[edge["from"]].append(index)
-        if not edge.get("directed", True) and edge["to"] != edge["from"]:
+        if undirected and edge["to"] != edge["from"]:
             outgoing[edge["to"]].append(index)
     color = {node["id"]: 0 for node in nodes}  # 0 white, 1 gray, 2 black
     back: set[int] = set()
@@ -78,9 +88,18 @@ def _rank_edges(
     drawn by the side-assignment step and carry no rank information.
     """
     ranked: list[tuple[str, str]] = []
+    seen_undirected: set[frozenset[str]] = set()
     for index, edge in enumerate(edges):
         if edge["from"] == edge["to"]:
             continue
+        if not edge.get("directed", True):
+            pair = frozenset((edge["from"], edge["to"]))
+            if pair in seen_undirected:
+                # Already ranked: a parallel duplicate carries no extra rank and,
+                # if it were ranked in its stored direction, would contradict the
+                # first copy and stall the layering.
+                continue
+            seen_undirected.add(pair)
         source, target = traversal.get(index, (edge["from"], edge["to"]))
         ranked.append((target, source) if index in back else (source, target))
     return ranked

@@ -28,7 +28,15 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from .schema import DEFAULT_MATRIX_COLUMNS, DEFAULT_MATRIX_ROWS, SCHEMA_VERSION, canvas_color, int_field, validate_graph
+from .schema import (
+    DEFAULT_MATRIX_COLUMNS,
+    DEFAULT_MATRIX_ROWS,
+    SCHEMA_VERSION,
+    GraphValidationError,
+    canvas_color,
+    int_field,
+    validate_graph,
+)
 
 __all__ = ["Edge", "Graph", "Node", "Quadrant"]
 
@@ -192,7 +200,14 @@ class Graph(_JsonView):
         if isinstance(graph, Graph):
             return graph
         data = validate_graph(dict(graph))
-        return cls._parse(data)
+        try:
+            return cls._parse(data)
+        except (KeyError, TypeError, AttributeError) as exc:
+            # validate_graph polices the documented shape; this guards the field
+            # access in _parse, so constructing a Graph always fails with
+            # GraphValidationError (renderers, save_graph and the cache all catch
+            # that one type).
+            raise GraphValidationError(f"malformed graph document ({type(exc).__name__}: {exc})") from exc
 
     @classmethod
     def coerce(cls, graph: Graph | Mapping[str, Any]) -> Graph:

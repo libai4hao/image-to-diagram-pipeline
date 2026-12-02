@@ -263,7 +263,13 @@ def plan_compass(
         return _tree(graph, children, root_box, options, measurer)
     if len(branches) <= len(_PRESETS):
         plan = _compass(graph, children, root_box, branches, options, measurer)
-        if options.fit == "grow" and _has_overlap(plan.boxes):
-            return _balanced(graph, children, root_box, branches, options, measurer)
+        if _has_overlap(plan.boxes):
+            if options.fit == "grow":
+                fallback = _balanced(graph, children, root_box, branches, options, measurer)
+                # A layout that silently moves every card is exactly the kind of
+                # degradation the layout contract promises to report.
+                fallback.warnings.insert(0, "一级分支卡片重叠，已改用双列堆叠布局")
+                return fallback
+            plan.warnings.append("fit='strict' 下分支卡片重叠，已保留显式尺寸")
         return plan
     return _balanced(graph, children, root_box, branches, options, measurer)

@@ -224,12 +224,34 @@ def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
                 raise GraphValidationError(f"uncertain[{index}] must be a non-empty string")
 
     nodes = graph.get("nodes", [])
+    if not isinstance(nodes, list):
+        raise GraphValidationError("nodes must be an array")
+    if kind != "matrix" and not nodes:
+        raise GraphValidationError("nodes must be a non-empty array")
     ids: set[str] = set()
-    if kind != "matrix":
-        if not isinstance(nodes, list) or not nodes:
-            raise GraphValidationError("nodes must be a non-empty array")
-        for index, node in enumerate(nodes):
-            _validate_node(index, node, ids)
+    # Validate every collection the document carries, not only the ones this kind
+    # renders: model.Graph parses the whole document, so a malformed-but-unused
+    # array must fail here as a validation error instead of raising KeyError in the
+    # model layer, where every caller expects GraphValidationError.
+    for index, node in enumerate(nodes):
+        _validate_node(index, node, ids)
+
+    edges = graph.get("edges")
+    if edges is None:
+        if kind in {"process", "graph"}:
+            raise GraphValidationError("edges must be an array")
+    elif not isinstance(edges, list):
+        raise GraphValidationError("edges must be an array")
+    for index, edge in enumerate(edges or ()):
+        _validate_edge(index, edge, ids)
+
+    quadrants = graph.get("quadrants")
+    if quadrants is not None and not isinstance(quadrants, list):
+        raise GraphValidationError("quadrants must be an array")
+    seen_quadrants: set[str] = set()
+    seen_positions: set[str] = set()
+    for index, quadrant in enumerate(quadrants or ()):
+        _validate_quadrant(index, quadrant, seen_quadrants, seen_positions)
 
     if kind == "mindmap":
         by_id = {node["id"]: node for node in nodes}
@@ -262,8 +284,7 @@ def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
         matrix_type = graph.get("matrix_type", "generic")
         if not isinstance(matrix_type, str) or matrix_type not in MATRIX_TYPES:
             raise GraphValidationError("matrix_type must be generic or swot")
-        quadrants = graph.get("quadrants")
-        if not isinstance(quadrants, list) or not quadrants:
+        if not quadrants:
             raise GraphValidationError("matrix.quadrants must be a non-empty array")
         matrix_layout = graph.get("matrix", {"rows": DEFAULT_MATRIX_ROWS, "columns": DEFAULT_MATRIX_COLUMNS})
         if not isinstance(matrix_layout, dict):
@@ -273,19 +294,9 @@ def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
             or matrix_layout.get("columns", DEFAULT_MATRIX_COLUMNS) != DEFAULT_MATRIX_COLUMNS
         ):
             raise GraphValidationError("current matrix renderer supports 2 rows and 2 columns")
-        seen_quadrants: set[str] = set()
-        seen_positions: set[str] = set()
-        for index, quadrant in enumerate(quadrants):
-            _validate_quadrant(index, quadrant, seen_quadrants, seen_positions)
         if seen_positions != MATRIX_POSITIONS:
             missing = sorted(MATRIX_POSITIONS - seen_positions)
             raise GraphValidationError(f"matrix must define all four quadrants; missing: {missing}")
-    else:
-        edges = graph.get("edges")
-        if not isinstance(edges, list):
-            raise GraphValidationError("edges must be an array")
-        for index, edge in enumerate(edges):
-            _validate_edge(index, edge, ids)
     return graph
 
 

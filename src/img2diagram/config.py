@@ -108,7 +108,9 @@ def masked(provenance: Mapping[str, str], values: Mapping[str, Any]) -> dict[str
     for field in _FIELDS:
         source = provenance.get(field, "default")
         if field == "api_key":
-            out[field] = f"{source} (masked)" if field in values else "default (unset)"
+            # ``values`` always carries every field, so ask for the value itself: a
+            # missing key must read as "unset", not as a masked secret.
+            out[field] = f"{source} (masked)" if values.get(field) else "default (unset)"
         else:
             out[field] = f"{source} = {values.get(field)!r}"
     return out

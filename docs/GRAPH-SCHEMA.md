@@ -60,6 +60,7 @@
 - 边 `color` 只接受 Canvas 颜色编号 `"1"`–`"6"` 或十六进制颜色；象限 `canvas_color`（可选）同节点 `color`，只接受 1–6。
 - 象限 `color` / `fill` 必须是十六进制颜色（`#RGB` 或 `#RRGGBB`）；四个 `position` 必须齐全且不重复。
 - `uncertain` 必须是非空字符串数组。
+- 与 `kind` 无关：`nodes`、`edges`、`quadrants` 只要出现在文档里，就必须满足上述形状与引用规则。即使该类型不渲染它们（mindmap 的 `edges`、matrix 的 `nodes`），`Graph.from_dict()` 也会解析整个文档，跳过校验只会把校验错误变成模型层的 `KeyError`。
 
 任一字段类型不符都统一抛 `GraphValidationError`，不会让内部 `TypeError` 泄漏到调用方。
 

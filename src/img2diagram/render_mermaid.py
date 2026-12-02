@@ -36,6 +36,11 @@ DEGRADATIONS: dict[str, dict[str, str]] = {
 
 MERMAID_CAPABILITIES = frozenset().union(*CAPABILITIES.values())
 
+# The capability table stays the single source of truth: when Mermaid renders item
+# descriptions natively, adding the key there flips this flag instead of leaving a
+# condition that silently reads as "always true".
+_MATRIX_ITEM_DESCRIPTION_INLINED = "item.description" not in CAPABILITIES["matrix"]
+
 
 def capabilities(kind: str) -> frozenset[str]:
     """Native field support for one diagram kind (empty set if unknown)."""
@@ -141,17 +146,16 @@ def render_mermaid(graph: Graph | Mapping[str, Any], *, warnings: list[str] | No
                 item_lines = []
                 for index, item in enumerate(quadrant["items"], 1):
                     label = item if isinstance(item, str) else item["label"]
-                    line = f"{index}. {label}"
-                    if (
-                        isinstance(item, dict)
-                        and item.get("description")
-                        and ("item.description" not in CAPABILITIES["matrix"])
-                    ):
+                    # Escape the label here and append the already-escaped description
+                    # directly: escaping the assembled line once more would turn both the
+                    # separator and every entity into literal text ("&lt;br/&gt;").
+                    line = f"{index}. {_escape(label)}"
+                    if isinstance(item, dict) and item.get("description") and _MATRIX_ITEM_DESCRIPTION_INLINED:
                         line += "<br/>" + _fit_description(item["description"], f"矩阵条目「{label}」", warnings)
                     item_lines.append(line)
                 card_label = "<b>" + _escape(quadrant["label"]) + "</b>"
                 if item_lines:
-                    card_label += "<br/>" + "<br/>".join(_escape(text) for text in item_lines)
+                    card_label += "<br/>" + "<br/>".join(item_lines)
                 lines.append(f'    {positions[position]}["{card_label}"]')
             lines.append("  end")
         for quadrant in graph["quadrants"]:

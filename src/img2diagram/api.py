@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .extract import MAX_IMAGES
 from .layout import LayoutOptions
 from .pipeline import (
     DiagramPipeline,
@@ -182,8 +183,8 @@ def create_app(
     ) -> dict[str, Any]:
         if not files:
             raise HTTPException(status_code=400, detail="At least one image file is required")
-        if len(files) > 4:
-            raise HTTPException(status_code=400, detail="At most 4 images per request")
+        if len(files) > MAX_IMAGES:
+            raise HTTPException(status_code=400, detail=f"At most {MAX_IMAGES} images per request")
         raw_formats = [item.strip() for item in formats.split(",") if item.strip()]
         try:
             # Reject an invalid format before spending a vision-model call.

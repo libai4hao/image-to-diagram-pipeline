@@ -407,10 +407,13 @@ class Extractor(Protocol):
 
 
 def _validate_request(request: ExtractRequest) -> str:
-    """Cheap pre-flight shared by ``run``, ``extract`` and ``VisionExtractor``.
+    """Cheap, provider-agnostic pre-flight shared by ``run``, ``extract`` and ``VisionExtractor``.
 
     Returns the normalised kind. Everything here must fail before a paid call,
-    and with ``InputError`` so HTTP can answer 400 rather than 500.
+    and with ``InputError`` so HTTP can answer 400 rather than 500. Image
+    decodability is deliberately *not* checked here: a custom extractor may
+    accept inputs the vision provider cannot (tests inject fixtures with
+    placeholder bytes), so those limits live in :func:`_validate_image_budget`.
     """
     if not request.images:
         raise InputError("At least one input image is required")
@@ -427,6 +430,25 @@ def _validate_request(request: ExtractRequest) -> str:
     return kind
 
 
+def _validate_image_budget(images: Sequence[Path]) -> None:
+    """Limits of the vision provider: image count, per-file size, pixel budget.
+
+    Raises :class:`InputError` — bad input (HTTP 400), not an upstream failure
+    (HTTP 502) — and always before the paid call. Both extractors that talk to
+    the provider run this: without it the same oversized request failed with
+    ``InputError`` when a cache was configured (``CachingExtractor.key_for``) but
+    with ``ExtractionError`` when it was not.
+    """
+    if len(images) > MAX_IMAGES:
+        raise InputError(f"At most {MAX_IMAGES} images per request are supported")
+    try:
+        total_pixels = sum(_preflight_image(path) for path in images)
+    except (OSError, ValueError) as exc:
+        raise InputError(str(exc)) from exc
+    if total_pixels > MAX_TOTAL_PIXELS:
+        raise InputError(f"Combined input exceeds the {MAX_TOTAL_PIXELS} pixel budget")
+
+
 class VisionExtractor:
     """Default extractor: one call to an OpenAI-compatible multimodal endpoint."""
 
@@ -439,6 +461,7 @@ class VisionExtractor:
     def extract(self, request: ExtractRequest) -> Extraction:
         paths = list(request.images)
         kind = _validate_request(request)
+        _validate_image_budget(paths)
         try:
             graph = extract_graph(
                 paths,
@@ -505,16 +528,10 @@ class CachingExtractor:
         from .cache import cache_key
 
         paths = request.images
-        if len(paths) > MAX_IMAGES:
-            raise InputError(f"At most {MAX_IMAGES} images per request are supported")
+        _validate_image_budget(paths)
         try:
-            total_pixels = sum(_preflight_image(path) for path in paths)
-            if total_pixels > MAX_TOTAL_PIXELS:
-                raise InputError(f"Combined input exceeds the {MAX_TOTAL_PIXELS} pixel budget")
             image_bytes = [path.read_bytes() for path in paths]
-        except InputError:
-            raise
-        except (OSError, ValueError) as exc:
+        except OSError as exc:
             raise InputError(str(exc)) from exc
         base_url = (self.config.base_url or os.getenv("OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL).rstrip("/")
         model = self.config.model or os.getenv("OPENAI_MODEL")

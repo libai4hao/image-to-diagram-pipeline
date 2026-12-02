@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 import img2diagram.pipeline as pipeline_module
 from img2diagram import (
@@ -43,7 +44,8 @@ def test_pipeline_run_uses_public_api_and_persists_graph(tmp_path, monkeypatch):
 
     monkeypatch.setattr(pipeline_module, "extract_graph", fake_extract_graph)
     image = tmp_path / "input.png"
-    image.write_bytes(b"placeholder; mocked extractor does not read this")
+    # 预检会在付费调用前解码图片（数量 / 像素预算），所以这里用真实 PNG 而不是占位字节
+    Image.new("RGB", (8, 8), "white").save(image, format="PNG")
     result = DiagramPipeline().run([image], kind="process", title="Process", output_dir=tmp_path / "out")
     assert result.graph_path is not None
     assert Path(result.graph_path).is_file()
@@ -188,7 +190,7 @@ def test_convert_images_is_a_thin_wrapper_around_run(tmp_path, monkeypatch):
     graph = load_graph(SPRING_GRAPH)
     monkeypatch.setattr(pipeline_module, "extract_graph", lambda *args, **kwargs: graph)
     image = tmp_path / "input.png"
-    image.write_bytes(b"placeholder; the extractor is mocked")
+    Image.new("RGB", (8, 8), "white").save(image, format="PNG")
     result = convert_images(
         [image],
         config=PipelineConfig(model="vision-test"),
