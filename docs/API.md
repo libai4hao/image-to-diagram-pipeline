@@ -68,13 +68,13 @@ artifacts = render_graph(graph, ("canvas", "mermaid"))
 from img2diagram import layout, LayoutOptions, render_graph
 
 plan = layout(graph, LayoutOptions(fit="grow", coordinates="auto"))
-print(plan.strategy)  # layered / grid / manual / pinned / compass / quadrants
+print(plan.strategy)  # layered / grid / manual / pinned / compass / balanced / tree / quadrants
 print(plan.boxes["a"])  # Box(x, y, w, h)，最终盒，含自动增高
 print(plan.warnings)  # 布局层自己产出的降级说明
 artifacts = render_graph(graph, ("canvas",), layout_options=LayoutOptions.compat())
 ```
 
-`DiagramLayout` 字段：`kind`、`strategy`、`boxes`（node/quadrant id → `Box`）、`edges`（`EdgePlan`，含 `from_side`/`to_side`，mindmap 树边另带 `from_id`/`to_id`）、`bounds`、`warnings`、`density`，以及分层专用的 `levels`（node → 层号）、`direction`（LR/RL/TB/BT）、`back_edges`（被当作回边绘制的边下标集合）。`render_graph` 对每份 graph 只算一次布局，共享给所有需要布局的渲染器。
+`DiagramLayout` 字段：`kind`、`strategy`、`boxes`（node/quadrant id → `Box`）、`edges`（`EdgePlan`，含 `from_side`/`to_side`，mindmap 树边另带 `from_id`/`to_id`）、`bounds`、`warnings`、`density`，以及分层专用的 `levels`（node → 层号）、`direction`（LR/RL/TB/BT）、`back_edges`（被当作回边绘制的边下标集合）、`cycle`（检测到环时为 `True`）。`render_graph` 对每份 graph 只算一次布局，共享给所有需要布局的渲染器。
 
 关键 `LayoutOptions`：
 
@@ -177,7 +177,7 @@ config, provenance = PipelineConfig.from_sources(
 
 并发护栏由 `UpstreamLimiter` 承担：同时上游调用数（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2）、排队上限（`IMG2DIAGRAM_QUEUE_TIMEOUT`，默认 30s）。limiter 是显式对象，`UpstreamLimiter(limit, queue_timeout)` 可自建，`VisionExtractor(config, limiter=...)` 可注入，因此同进程里两个 pipeline 可以有不同上限，测试也不必和全局状态打交道；省略时用 `UpstreamLimiter.from_env()`，并在**构造时**（而不是导入时）读环境变量。`slot(wait=0)` 非阻塞，满员立刻抛 `ExtractBusy`；HTTP `/convert` 正是用它做准入，饱和时直接 503 + `Retry-After`，不再占着线程池线程排队。单次请求最多 4 张图、单文件不超过 50 MiB、总像素上限 40MP、长边超过 2048 先缩放再发送、上游 `max_tokens` 上限 8192、响应体不超过 4 MiB。所有重试共享同一个超时截止时间。
 
-注册表：`RendererRegistry` 为实例（`child()` 继承、`freeze()` 冻结快照），HTTP 启动时冻结子副本。`RendererSpec` 字段为 `name`、`extension`、`render`、`builtin`、`wants_layout`（`True` 时以 `render(graph, layout)` 调用）、`accepts_warnings`（`True` 时以 `render(graph, warnings=list)` 调用）。entry-point 插件（组名 `img2diagram.renderers`）惰性加载，单个插件失败只记入 `load_errors`，在被请求时才报错，其余格式不受影响。模块级的 `register_renderer` / `unregister_renderer` / `list_renderers` 是进程级便利接口，转调 `DEFAULT_REGISTRY`，签名与行为不变；需要隔离的服务应自己持有 `RendererRegistry` 实例。
+注册表：`RendererRegistry` 为实例（`child()` 继承、`freeze()` 冻结快照），HTTP 启动时冻结子副本。`RendererSpec` 字段为 `name`、`extension`、`render`、`builtin`、`wants_layout`（`True` 时以 `render(graph, layout)` 调用）、`accepts_warnings`（`True` 时以 `render(graph, warnings=list)` 调用）、`capabilities`（该格式可无损渲染的字段集合）。entry-point 插件（组名 `img2diagram.renderers`）惰性加载，单个插件失败只记入 `load_errors`，在被请求时才报错，其余格式不受影响。模块级的 `register_renderer` / `unregister_renderer` / `list_renderers` 是进程级便利接口，转调 `DEFAULT_REGISTRY`，签名与行为不变；需要隔离的服务应自己持有 `RendererRegistry` 实例。
 
 环境变量在进程内首次读取后缓存：`IMG2DIAGRAM_MAX_CONCURRENCY`、`IMG2DIAGRAM_QUEUE_TIMEOUT` 在构造 `UpstreamLimiter` 时读取（默认 pipeline 在创建时构造），改值需要重启进程或新建 pipeline。
 
@@ -295,7 +295,7 @@ img2diagram serve --host 127.0.0.1 --port 8765
 
 HTTP 层的状态码约定：
 
-- `400`：请求参数或格式非法（`formats` 未知、文件为空、`kind`/`direction`/`matrix_type` 取值不对、convert 的 `layout` 无法解析）
+- `400`：请求参数或格式非法（`formats` 未知、文件为空、`kind`/`direction`/`matrix_type` 取值不对、图片数量或像素超限、convert 的 `layout` 无法解析）
 - `401`：Bearer Token 缺失或不匹配
 - `413`：请求体超过 8 MiB（render）或 64 MiB（convert），或单文件超过 20 MiB / 总量超过 60 MiB
 - `422`：Graph JSON 结构校验失败，或 `layout` 选项非法（render）

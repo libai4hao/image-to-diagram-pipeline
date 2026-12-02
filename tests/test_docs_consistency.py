@@ -246,3 +246,34 @@ def test_committed_merged_image_matches_documented_parameters(tmp_path):
     with Image.open(merged) as produced, Image.open(committed) as reference:
         assert produced.size == reference.size
         assert ImageChops.difference(produced.convert("RGB"), reference.convert("RGB")).getbbox() is None
+
+
+def test_documented_package_imports_resolve():
+    """文档里的 `from img2diagram import ...` 必须真的能导入。"""
+    names = set()
+    for rel in ("README.md", "docs/API.md", "docs/INTEGRATION.md", "docs/WORKFLOW.md"):
+        for match in re.findall(r"^from img2diagram import (.+)$", _text(rel), re.MULTILINE):
+            for item in match.split(","):
+                # 表格或行内代码会把名字包在反引号里，取第一段标识符
+                name = item.strip().strip("`").split("`")[0].strip()
+                if name.isidentifier():
+                    names.add(name)
+    assert names
+    missing = sorted(name for name in names if not hasattr(img2diagram, name))
+    assert missing == [], f"文档导入但包未导出：{missing}"
+
+
+def test_diagram_layout_fields_are_all_documented():
+    content = _text("docs/API.md")
+    fields = [field.name for field in __import__("dataclasses").fields(img2diagram.DiagramLayout)]
+    missing = [name for name in fields if name not in content]
+    assert missing == [], f"DiagramLayout 字段未在 API.md 中说明：{missing}"
+
+
+def test_renderer_spec_fields_are_all_documented():
+    from img2diagram.registry import RendererSpec
+
+    content = _text("docs/API.md")
+    fields = [field.name for field in __import__("dataclasses").fields(RendererSpec)]
+    missing = [name for name in fields if name not in content]
+    assert missing == [], f"RendererSpec 字段未在 API.md 中说明：{missing}"

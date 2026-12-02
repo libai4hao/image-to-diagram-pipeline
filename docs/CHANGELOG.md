@@ -18,6 +18,7 @@
 - **合并输入图固定文件名**：并发跑同一个 `output_dir` 时两次运行互相覆盖 `_work/merged-input.png`。改为每次运行使用 `_work/merged-<token>.png`。
 - **Windows 保留设备名**：标题为 `CON`/`NUL`/`COM1`/`LPT9` 时生成的 `con.canvas` 在 Windows 上写入失败（扩展名不能豁免），`slugify()` 现在追加 `-diagram`。
 - **测试**：新增 `tests/test_review_fixes_r2.py`（24 条：转义、两个校验器一致性、`_parse` 兜底、付费前预算、回退与 strict 告警、真假环、HTTP 上限、`--show-config`、预检合并、体限中间件、唯一合并路径、保留名）；`test_public_api.py` 的两处占位字节改为真实 PNG，以匹配新的付费前解码。395 → 419，`ruff check` 与 `ruff format --check` 干净。
+- **文档与代码一致性**：`docs/API.md` 的 `from img2diagram import get_renderer` 此前会 `ImportError`，`get_renderer` 现已随 `register_renderer` 一起从包根导出；`DiagramLayout` 字段清单补 `cycle`，`RendererSpec` 补 `capabilities`，`strategy` 取值补 `balanced`/`tree`；README 的 `imageutil.py` 说明补上图像预检。新增 3 条门禁：文档中的包级导入必须可解析、`DiagramLayout`/`RendererSpec` 字段必须全部出现在 `API.md`。419 → 422。
 
 ## Unreleased - graph 类型化（0.7.0）
 

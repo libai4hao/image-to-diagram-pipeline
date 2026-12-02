@@ -27,6 +27,7 @@ from .pipeline import (
 )
 from .registry import (
     RendererRegistrationError,
+    get_renderer,
     list_renderers,
     register_renderer,
     unregister_renderer,
@@ -61,6 +62,7 @@ __all__ = [
     "RenderingError",
     "VisionExtractor",
     "convert_images",
+    "get_renderer",
     "layout",
     "list_renderers",
     "load_graph",

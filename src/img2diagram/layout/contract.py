@@ -53,7 +53,7 @@ class EdgePlan:
 @dataclass
 class DiagramLayout:
     kind: str
-    strategy: str  # layered / grid / manual / pinned / compass / quadrants
+    strategy: str  # layered / grid / manual / pinned / compass / balanced / tree / quadrants
     boxes: dict[str, Box]
     edges: list[EdgePlan]
     bounds: Box
