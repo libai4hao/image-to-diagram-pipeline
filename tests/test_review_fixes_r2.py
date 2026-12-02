@@ -9,6 +9,7 @@ masking.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from img2diagram import (
     RenderingError,
     layout,
     save_graph,
+    slugify,
     validate_graph,
 )
 from img2diagram.config import masked
@@ -220,3 +222,108 @@ def test_show_config_reports_unset_api_key_as_unset():
 
     assert masked({}, values)["api_key"] == "default (unset)"
     assert masked({"api_key": "env:OPENAI"}, {**values, "api_key": "secret"})["api_key"] == "env:OPENAI (masked)"
+
+
+# ------------------------------------------------- shared image pre-flight
+def test_merge_and_extract_share_one_preflight_implementation(tmp_path):
+    """两份私有副本会把每文件上限改在一侧、另一侧静默停留在旧值。"""
+    from img2diagram import extract as extract_module
+    from img2diagram import merge as merge_module
+
+    broken = tmp_path / "broken.png"
+    broken.write_bytes(b"not an image")
+
+    for preflight in (extract_module._preflight_image, merge_module._preflight_image):
+        with pytest.raises(ValueError, match="not a supported readable raster image"):
+            preflight(broken)
+
+
+def test_merge_and_extract_agree_on_the_pixel_cap(tmp_path, monkeypatch):
+    from img2diagram import extract as extract_module
+    from img2diagram import merge as merge_module
+
+    image = _png(tmp_path / "small.png", size=(10, 10))
+    monkeypatch.setattr(extract_module, "MAX_TOTAL_PIXELS", 10)
+    monkeypatch.setattr(merge_module, "MAX_INPUT_PIXELS", 10)
+
+    for preflight in (extract_module._preflight_image, merge_module._preflight_image):
+        with pytest.raises(ValueError, match="pixel budget"):
+            preflight(image)
+
+
+# ------------------------------------------------------- body size middleware
+def _http_scope(path: str) -> dict:
+    return {"type": "http", "path": path, "headers": []}
+
+
+def test_body_limit_replaces_a_response_that_never_started():
+    from img2diagram.api import _BodySizeLimitMiddleware
+
+    sent: list[dict] = []
+
+    async def app(scope, receive, send):
+        await receive()  # over the limit: _BodyTooLarge, no response started yet
+
+    async def receive():
+        return {"type": "http.request", "body": b"x" * 8, "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = _BodySizeLimitMiddleware(app, render_limit=1024, convert_limit=4)
+    asyncio.run(middleware(_http_scope("/v1/diagrams/convert"), receive, send))
+
+    starts = [message for message in sent if message["type"] == "http.response.start"]
+    assert [message["status"] for message in starts] == [413]
+
+
+def test_body_limit_does_not_respond_twice_after_a_started_response():
+    """已经发过 response.start 时再发一次是 ASGI 协议错误，只能截断 body。"""
+    from img2diagram.api import _BodySizeLimitMiddleware
+
+    sent: list[dict] = []
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await receive()  # raises _BodyTooLarge after the response already started
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def receive():
+        return {"type": "http.request", "body": b"x" * 8, "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = _BodySizeLimitMiddleware(app, render_limit=1024, convert_limit=4)
+    asyncio.run(middleware(_http_scope("/v1/diagrams/convert"), receive, send))
+
+    starts = [message for message in sent if message["type"] == "http.response.start"]
+    assert [message["status"] for message in starts] == [200]
+    assert not [message for message in sent if message["type"] == "http.response.body"]
+
+
+# --------------------------------------------------------- per-run artifacts
+def test_merge_input_path_is_unique_per_run(tmp_path, monkeypatch):
+    graph = {"schema_version": "1.0", "title": "t", "kind": "graph", "nodes": [{"id": "a", "label": "A"}], "edges": []}
+    monkeypatch.setattr("img2diagram.pipeline.extract_graph", lambda *args, **kwargs: graph)
+    first_image = _png(tmp_path / "a.png")
+    second_image = _png(tmp_path / "b.png")
+    pipeline = DiagramPipeline(PipelineConfig(model="m"))
+
+    first = pipeline.run([first_image, second_image], merge={"offset": (0, 0)}, output_dir=tmp_path / "out")
+    second = pipeline.run([first_image, second_image], merge={"offset": (0, 0)}, output_dir=tmp_path / "out")
+
+    assert first.merged_image and second.merged_image
+    assert first.merged_image != second.merged_image
+    assert Path(first.merged_image).is_file() and Path(second.merged_image).is_file()
+
+
+@pytest.mark.parametrize("title", ["CON", "NUL", "com1", "LPT9"])
+def test_slugify_avoids_windows_reserved_device_names(title):
+    """Windows 上 "con.canvas" 仍是设备名，扩展名不能救。"""
+    assert slugify(title).endswith("-diagram")
+
+
+def test_slugify_keeps_ordinary_titles_stable():
+    assert slugify("Hello World") == "hello-world"
+    assert slugify("Linux 应用开发学习路线") == "linux-应用开发学习路线"

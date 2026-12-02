@@ -74,6 +74,7 @@ class _BodySizeLimitMiddleware:
         total = 0
         too_large = False
         replaced = False
+        started = False
 
         async def limited_receive():
             nonlocal total, too_large
@@ -86,20 +87,24 @@ class _BodySizeLimitMiddleware:
             return message
 
         async def limited_send(message):
-            nonlocal replaced
-            if too_large and not replaced:
-                if message["type"] == "http.response.start":
+            nonlocal replaced, started
+            if message["type"] == "http.response.start":
+                if too_large:
                     replaced = True
                     await _send_body_too_large(scope, receive, send)
                     return
-                if message["type"] == "http.response.body":
-                    return
+                started = True
+            elif too_large and message["type"] == "http.response.body":
+                # The response already started before the body was read (an early
+                # 4xx, for example). A second http.response.start would be an ASGI
+                # protocol error, so only the body is suppressed here.
+                return
             await send(message)
 
         try:
             await self.app(scope, limited_receive, limited_send)
         except _BodyTooLarge:
-            if not replaced:
+            if not replaced and not started:
                 await _send_body_too_large(scope, receive, send)
 
 

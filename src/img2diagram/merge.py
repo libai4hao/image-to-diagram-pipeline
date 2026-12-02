@@ -11,7 +11,7 @@ from typing import Any
 
 from PIL import Image, ImageOps
 
-from .imageutil import flatten_to_rgb
+from .imageutil import flatten_to_rgb, preflight_raster
 
 RATIO_TEST = 0.72
 MAX_INPUT_BYTES = 50 * 1024 * 1024
@@ -20,19 +20,8 @@ MAX_CANVAS_PIXELS = 80_000_000
 
 
 def _preflight_image(path: Path) -> None:
-    if not path.is_file():
-        raise FileNotFoundError(f"Input image does not exist: {path}")
-    if path.stat().st_size == 0:
-        raise ValueError(f"Input image is empty: {path}")
-    if path.stat().st_size > MAX_INPUT_BYTES:
-        raise ValueError(f"Input image exceeds the {MAX_INPUT_BYTES} byte limit: {path}")
-    try:
-        with Image.open(path) as image:
-            pixels = image.width * image.height
-    except (OSError, Image.DecompressionBombError) as exc:
-        raise ValueError(f"Input is not a supported readable raster image: {path}") from exc
-    if pixels > MAX_INPUT_PIXELS:
-        raise ValueError(f"Input image exceeds the {MAX_INPUT_PIXELS} pixel budget: {path}")
+    """Validate one merge input; the limits live in ``imageutil.preflight_raster``."""
+    preflight_raster(path, max_bytes=MAX_INPUT_BYTES, max_pixels=MAX_INPUT_PIXELS)
 
 
 def _load_flattened(path: Path) -> Image.Image:

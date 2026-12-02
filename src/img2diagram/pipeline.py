@@ -13,6 +13,7 @@ import logging
 import math
 import os
 import re
+import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -165,10 +166,20 @@ def normalise_formats(formats: str | Iterable[str], registry: RendererRegistry |
     return normalised
 
 
+#: Windows still resolves these stems as devices, even with an extension
+#: ("con.canvas" is a device name), so a title has to change before writing.
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"} | {f"com{index}" for index in range(1, 10)} | {f"lpt{index}" for index in range(1, 10)}
+)
+
+
 def slugify(value: str) -> str:
     """Filesystem-safe basename shared by the API, CLI and batch runner."""
     slug = re.sub(r"[^\w\-]+", "-", value, flags=re.UNICODE).strip("-._").lower()
-    return slug or "diagram"
+    slug = slug or "diagram"
+    if slug in _WINDOWS_RESERVED_NAMES:
+        slug = f"{slug}-diagram"
+    return slug
 
 
 # Backwards-compatible alias for internal callers that predate the rename.
@@ -750,7 +761,10 @@ class DiagramPipeline:
                 raise InputError("Screenshot merge currently requires exactly two images")
             if output_root is None:
                 raise InputError("output_dir is required when merge options are provided")
-            merged_path = output_root / "_work" / "merged-input.png"
+            # Per-run name: two concurrent runs sharing one output_dir would
+            # otherwise overwrite each other's merge input between stitching and
+            # extraction.
+            merged_path = output_root / "_work" / f"merged-{uuid.uuid4().hex[:12]}.png"
             options = dict(merge)
             try:
                 merge_offset = merge_pair(paths[0], paths[1], merged_path, **options)

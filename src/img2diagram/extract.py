@@ -21,7 +21,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from .imageutil import flatten_to_rgb
+from .imageutil import flatten_to_rgb, preflight_raster
 
 try:
     import requests
@@ -176,6 +176,7 @@ def default_limiter() -> UpstreamLimiter:
 
 MAX_IMAGES = 4
 MAX_TOTAL_PIXELS = 40_000_000
+MAX_IMAGE_BYTES = 50 * 1024 * 1024
 MAX_EDGE = 2048
 MAX_TOKENS = 8192
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -207,21 +208,12 @@ def _strip_json_fence(text: str) -> str:
 
 
 def _preflight_image(path: Path) -> int:
-    if not path.is_file():
-        raise FileNotFoundError(f"Input image does not exist: {path}")
-    size = path.stat().st_size
-    if size == 0:
-        raise ValueError(f"Input image is empty: {path}")
-    if size > 50 * 1024 * 1024:
-        raise ValueError(f"Input image exceeds the 50 MiB per-file limit: {path}")
-    try:
-        with Image.open(path) as image:
-            pixels = image.width * image.height
-    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
-        raise ValueError(f"Input is not a supported readable raster image: {path}") from exc
-    if pixels > MAX_TOTAL_PIXELS:
-        raise ValueError(f"Input image exceeds the {MAX_TOTAL_PIXELS} pixel budget: {path}")
-    return pixels
+    """Validate one upload candidate and return its pixel count.
+
+    The limits and the decode check live in :func:`img2diagram.imageutil.preflight_raster`
+    so screenshot merging cannot drift to a different per-file cap.
+    """
+    return preflight_raster(path, max_bytes=MAX_IMAGE_BYTES, max_pixels=MAX_TOTAL_PIXELS)
 
 
 def _image_data_url(path: Path, *, expected_pixels: int | None = None) -> tuple[str, int]:

@@ -34,6 +34,7 @@ from .schema import (
     SCHEMA_VERSION,
     GraphValidationError,
     canvas_color,
+    child_map,
     int_field,
     validate_graph,
 )
@@ -255,14 +256,14 @@ class Graph(_JsonView):
         return {quadrant.position: quadrant for quadrant in self.quadrants}
 
     def children(self) -> dict[str, tuple[Node, ...]]:
-        """Siblings grouped by parent id, ordered by ``order`` (then input order)."""
-        buckets: dict[str, list[Node]] = {node.id: [] for node in self.nodes}
-        for node in self.nodes:
-            if node.parent is not None:
-                buckets.setdefault(node.parent, []).append(node)
-        for items in buckets.values():
-            items.sort(key=lambda node: node.order if node.order is not None else 0)
-        return {key: tuple(value) for key, value in buckets.items()}
+        """Siblings grouped by parent id, ordered by ``order`` (then input order).
+
+        Shares :func:`img2diagram.schema.child_map` with the renderers, so the
+        grouping and ordering rule exists in exactly one place. This instance is
+        already validated, so the order-type check there can no longer fire.
+        """
+        by_id = self.by_id
+        return {parent: tuple(by_id[node["id"]] for node in items) for parent, items in child_map(self._raw).items()}
 
     def __repr__(self) -> str:
         return f"Graph(kind={self.kind!r}, title={self.title!r}, nodes={len(self.nodes)}, edges={len(self.edges)})"
