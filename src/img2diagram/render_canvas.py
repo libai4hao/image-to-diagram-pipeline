@@ -6,13 +6,13 @@ import hashlib
 import html
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .layout import DiagramLayout, LayoutOptions, branch_color, layout
 from .layout.measure import TextMeasurer
-from .model import Graph
-from .schema import canvas_color, child_map, safe_hex_color
+from .model import Graph, Node
+from .schema import safe_hex_color
 
 
 def _id(prefix: str, value: str) -> str:
@@ -42,7 +42,7 @@ def _markdown_text(value: Any, *, single_line: bool = False) -> str:
     return text
 
 
-def _branch_text(node: dict[str, Any], children: dict[str, list[dict[str, Any]]]) -> str:
+def _branch_text(node: Node | dict[str, Any], children: Mapping[str, Sequence[Node]]) -> str:
     lines = [f"# {_markdown_text(node['label'])}"]
 
     def walk(parent_id: str, depth: int) -> None:
@@ -59,7 +59,7 @@ def _branch_text(node: dict[str, Any], children: dict[str, list[dict[str, Any]]]
     return "\n".join(lines)
 
 
-def _folded_lines(node: dict[str, Any], children: dict[str, list[dict[str, Any]]]) -> list[str]:
+def _folded_lines(node: Node | dict[str, Any], children: Mapping[str, Sequence[Node]]) -> list[str]:
     """Descendant list (and own description) folded into a hybrid parent card."""
     text = _branch_text(node, children)
     return text.split("\n", 1)[1].split("\n") if "\n" in text else []
@@ -79,25 +79,25 @@ def render_canvas(
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
 
-    if graph["kind"] == "matrix":
-        for quadrant in graph["quadrants"]:
-            box = plan.boxes[quadrant["id"]]
-            color = canvas_color(quadrant.get("canvas_color"))
+    if graph.kind == "matrix":
+        for quadrant in graph.quadrants:
+            box = plan.boxes[quadrant.id]
+            color = quadrant.palette_color
             items = []
-            for item in quadrant["items"]:
+            for item in quadrant.items:
                 label = item if isinstance(item, str) else item["label"]
                 items.append(f"- {_html_text(label)}")
                 if isinstance(item, dict) and item.get("description"):
                     # Canvas keeps descriptions that Mermaid can only inline.
                     items.append(f"  - {_html_text(item['description'])}")
-            header_color = safe_hex_color(quadrant.get("color"), "#333333")
+            header_color = safe_hex_color(quadrant.color, "#333333")
             text = (
-                f'<span style="color:{header_color}"><strong>{_html_text(quadrant["label"])}</strong></span>'
+                f'<span style="color:{header_color}"><strong>{_html_text(quadrant.label)}</strong></span>'
                 + "\n\n"
                 + "\n".join(items)
             )
             node = {
-                "id": _id("node", quadrant["id"]),
+                "id": _id("node", quadrant.id),
                 "type": "text",
                 "text": text,
                 "x": box.x,
@@ -108,18 +108,18 @@ def render_canvas(
             if color:
                 node["color"] = color
             nodes.append(node)
-    elif graph["kind"] == "mindmap":
-        children = child_map(graph)
-        root_id = graph["root"]
-        root_node = next(n for n in graph["nodes"] if n["id"] == root_id)
+    elif graph.kind == "mindmap":
+        children = graph.children()
+        root_id = graph.root
+        root_node = graph.by_id[root_id]
         root_box = plan.boxes[root_id]
         root_canvas_id = _id("node", root_id)
-        root_color = canvas_color(root_node.get("color")) or "4"
+        root_color = root_node.canvas_color or "4"
         nodes.append(
             {
                 "id": root_canvas_id,
                 "type": "text",
-                "text": f"# {_markdown_text(root_node['label'])}",
+                "text": f"# {_markdown_text(root_node.label)}",
                 "x": root_box.x,
                 "y": root_box.y,
                 "width": root_box.w,
@@ -129,24 +129,24 @@ def render_canvas(
         )
         branches = children[root_id]
         if plan.strategy == "tree":
-            nodes_by_id = {n["id"]: n for n in graph["nodes"]}
+            nodes_by_id = graph.by_id
             branch_of: dict[str, int] = {}
             for index, branch in enumerate(branches):
-                stack = [branch["id"]]
+                stack = [branch.id]
                 while stack:
                     current = stack.pop()
                     branch_of[current] = index
-                    stack.extend(c["id"] for c in children[current])
+                    stack.extend(child.id for child in children[current])
             for node_id, box in plan.boxes.items():
                 if node_id == root_id:
                     continue
                 node = nodes_by_id[node_id]
-                color = canvas_color(node.get("color")) or branch_color(branch_of.get(node_id, 0))
-                lines = [f"# {_markdown_text(node['label'])}"]
+                color = node.canvas_color or branch_color(branch_of.get(node_id, 0))
+                lines = [f"# {_markdown_text(node.label)}"]
                 if plan.density == "hybrid":
                     lines.extend(_folded_lines(node, children))
-                elif node.get("description"):
-                    lines.extend(["", _markdown_text(node["description"])])
+                elif node.description:
+                    lines.extend(["", _markdown_text(node.description)])
                 nodes.append(
                     {
                         "id": _id("node", node_id),
@@ -160,9 +160,7 @@ def render_canvas(
                     }
                 )
             for edge_plan in plan.edges:
-                color = canvas_color(nodes_by_id[edge_plan.to_id].get("color")) or branch_color(
-                    branch_of.get(edge_plan.to_id, 0)
-                )
+                color = nodes_by_id[edge_plan.to_id].canvas_color or branch_color(branch_of.get(edge_plan.to_id, 0))
                 edges.append(
                     {
                         "id": _id("edge", f"{edge_plan.from_id}:{edge_plan.to_id}:{edge_plan.index}"),
@@ -176,10 +174,10 @@ def render_canvas(
                 )
         else:
             for index, branch in enumerate(branches):
-                box = plan.boxes[branch["id"]]
+                box = plan.boxes[branch.id]
                 edge_plan = plan.edges[index]
-                color = canvas_color(branch.get("color")) or branch_color(index)
-                node_canvas_id = _id("node", branch["id"])
+                color = branch.canvas_color or branch_color(index)
+                node_canvas_id = _id("node", branch.id)
                 nodes.append(
                     {
                         "id": node_canvas_id,
@@ -194,7 +192,7 @@ def render_canvas(
                 )
                 edges.append(
                     {
-                        "id": _id("edge", f"{root_id}:{branch['id']}"),
+                        "id": _id("edge", f"{root_id}:{branch.id}"),
                         "fromNode": root_canvas_id,
                         "fromSide": edge_plan.from_side,
                         "toNode": node_canvas_id,
@@ -204,15 +202,15 @@ def render_canvas(
                     }
                 )
     else:
-        node_canvas_ids = {n["id"]: _id("node", n["id"]) for n in graph["nodes"]}
-        for node in graph["nodes"]:
-            box = plan.boxes[node["id"]]
-            text = f"# {_markdown_text(node['label'])}"
-            if node.get("description"):
-                text += f"\n\n{_markdown_text(node['description'])}"
-            color = canvas_color(node.get("color"))
+        node_canvas_ids = {node.id: _id("node", node.id) for node in graph.nodes}
+        for node in graph.nodes:
+            box = plan.boxes[node.id]
+            text = f"# {_markdown_text(node.label)}"
+            if node.description:
+                text += f"\n\n{_markdown_text(node.description)}"
+            color = node.canvas_color
             item = {
-                "id": node_canvas_ids[node["id"]],
+                "id": node_canvas_ids[node.id],
                 "type": "text",
                 "text": text,
                 "x": box.x,
@@ -223,22 +221,22 @@ def render_canvas(
             if color:
                 item["color"] = color
             nodes.append(item)
-        for index, edge in enumerate(graph.get("edges", [])):
+        for index, edge in enumerate(graph.edges):
             edge_plan = plan.edges[index]
             item = {
-                "id": _id("edge", f"{edge['from']}:{edge['to']}:{index}"),
-                "fromNode": node_canvas_ids[edge["from"]],
+                "id": _id("edge", f"{edge.from_id}:{edge.to_id}:{index}"),
+                "fromNode": node_canvas_ids[edge.from_id],
                 "fromSide": edge_plan.from_side,
-                "toNode": node_canvas_ids[edge["to"]],
+                "toNode": node_canvas_ids[edge.to_id],
                 "toSide": edge_plan.to_side,
                 # JSON Canvas defaults toEnd to "arrow"; undirected edges must
                 # opt out explicitly or they gain an arrowhead.
-                "toEnd": "arrow" if edge.get("directed", True) else "none",
+                "toEnd": "arrow" if edge.directed else "none",
             }
-            if edge.get("label"):
-                item["label"] = edge["label"]
-            if edge.get("color"):
-                item["color"] = edge["color"]
+            if edge.label:
+                item["label"] = edge.label
+            if edge.color:
+                item["color"] = edge.color
             edges.append(item)
 
     return {"nodes": nodes, "edges": edges}

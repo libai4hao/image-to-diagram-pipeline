@@ -36,6 +36,7 @@ from .schema import (
     canvas_color,
     child_map,
     int_field,
+    is_directed,
     validate_graph,
 )
 
@@ -291,7 +292,7 @@ def _parse_edge(raw: Mapping[str, Any]) -> Edge:
         source=raw["from"],
         target=raw["to"],
         label=raw.get("label"),
-        directed=raw.get("directed", True),
+        directed=is_directed(raw),
         color=raw.get("color"),
         _raw=raw,
     )

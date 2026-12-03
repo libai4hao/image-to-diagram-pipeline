@@ -49,6 +49,16 @@ def _is_finite_number(value: Any) -> bool:
     return abs(value) <= MAX_LAYOUT_NUMBER and math.isfinite(value)
 
 
+def is_directed(edge: Any) -> bool:
+    """Whether an edge carries an arrowhead; ``null`` means "unset", not "no".
+
+    Models routinely emit ``"directed": null`` for optional booleans. Every
+    reader (model, layout, both renderers, warnings) goes through this helper so
+    an explicit ``null`` cannot silently turn a flow arrow into a plain line.
+    """
+    return edge.get("directed") is not False
+
+
 def int_field(node: dict[str, Any], field: str, default: int) -> int:
     """Read an integer-ish layout field, treating null/NaN as "not provided".
 

@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .model import Graph
-from .schema import child_map, safe_hex_color
+from .schema import safe_hex_color
 
 _MM_CONTROL = re.compile(r"[\r\n]+")
 _MM_STRUCTURAL = re.compile(r"[()\[\]{}|`]")
@@ -94,7 +94,7 @@ def _mindmap_label(text: Any) -> str:
     return escaped
 
 
-def _mermaid_ids(graph: dict[str, Any]) -> dict[str, str]:
+def _mermaid_ids(graph: Graph) -> dict[str, str]:
     """Map original node ids to collision-free, keyword-safe Mermaid ids.
 
     Every id is prefixed with ``n_``. Mermaid reserves ``end`` (and treats
@@ -107,33 +107,33 @@ def _mermaid_ids(graph: dict[str, Any]) -> dict[str, str]:
     """
     mapping: dict[str, str] = {}
     used: set[str] = set()
-    for node in graph["nodes"]:
-        base = re.sub(r"[^A-Za-z0-9_]", "_", node["id"]).strip("_") or "node"
+    for node in graph.nodes:
+        base = re.sub(r"[^A-Za-z0-9_]", "_", node.id).strip("_") or "node"
         base = f"n_{base}"
         candidate = base
         if candidate in used:
-            digest = hashlib.sha1(node["id"].encode()).hexdigest()[:6]
+            digest = hashlib.sha1(node.id.encode()).hexdigest()[:6]
             candidate = f"{base}_{digest}"
             suffix = 1
             while candidate in used:
                 candidate = f"{base}_{digest}_{suffix}"
                 suffix += 1
         used.add(candidate)
-        mapping[node["id"]] = candidate
+        mapping[node.id] = candidate
     return mapping
 
 
 def render_mermaid(graph: Graph | Mapping[str, Any], *, warnings: list[str] | None = None) -> str:
     graph = Graph.coerce(graph)
-    title = _title(graph.get("title", "Diagram"))
-    if graph["kind"] == "matrix":
+    title = _title(graph.title or "Diagram")
+    if graph.kind == "matrix":
         positions = {
             "top-left": "TL",
             "top-right": "TR",
             "bottom-left": "BL",
             "bottom-right": "BR",
         }
-        quadrants = {item["position"]: item for item in graph["quadrants"]}
+        quadrants = graph.quadrant_by_position
         lines = ["```mermaid", "flowchart TB"]
         rows = (
             ("top_row", ("top-left", "top-right")),
@@ -144,7 +144,7 @@ def render_mermaid(graph: Graph | Mapping[str, Any], *, warnings: list[str] | No
             for position in row_positions:
                 quadrant = quadrants[position]
                 item_lines = []
-                for index, item in enumerate(quadrant["items"], 1):
+                for index, item in enumerate(quadrant.items, 1):
                     label = item if isinstance(item, str) else item["label"]
                     # Escape the label here and append the already-escaped description
                     # directly: escaping the assembled line once more would turn both the
@@ -153,15 +153,15 @@ def render_mermaid(graph: Graph | Mapping[str, Any], *, warnings: list[str] | No
                     if isinstance(item, dict) and item.get("description") and _MATRIX_ITEM_DESCRIPTION_INLINED:
                         line += "<br/>" + _fit_description(item["description"], f"矩阵条目「{label}」", warnings)
                     item_lines.append(line)
-                card_label = "<b>" + _escape(quadrant["label"]) + "</b>"
+                card_label = "<b>" + _escape(quadrant.label) + "</b>"
                 if item_lines:
                     card_label += "<br/>" + "<br/>".join(item_lines)
                 lines.append(f'    {positions[position]}["{card_label}"]')
             lines.append("  end")
-        for quadrant in graph["quadrants"]:
-            qid = positions[quadrant["position"]]
-            fill = safe_hex_color(quadrant.get("fill"), "#F7F7F7")
-            stroke = safe_hex_color(quadrant.get("color"), "#777777")
+        for quadrant in graph.quadrants:
+            qid = positions[quadrant.position]
+            fill = safe_hex_color(quadrant.fill, "#F7F7F7")
+            stroke = safe_hex_color(quadrant.color, "#777777")
             lines.append(f"  style {qid} fill:{fill},stroke:{stroke},color:#202020")
         lines.extend(
             [
@@ -172,36 +172,36 @@ def render_mermaid(graph: Graph | Mapping[str, Any], *, warnings: list[str] | No
         )
         return f"# {title}\n\n" + "\n".join(lines) + "\n"
 
-    if graph["kind"] == "mindmap":
-        children = child_map(graph)
-        root = graph["root"]
-        root_label = _mindmap_root_label(next(n["label"] for n in graph["nodes"] if n["id"] == root))
+    if graph.kind == "mindmap":
+        children = graph.children()
+        root = graph.root
+        root_label = _mindmap_root_label(graph.by_id[root].label)
         lines = ["```mermaid", "mindmap", f"  root(({root_label}))"]
 
         def walk(parent_id: str, depth: int) -> None:
             for node in children[parent_id]:
-                lines.append("  " * (depth + 1) + _mindmap_label(node["label"]))
-                if node.get("description") and "description" not in CAPABILITIES["mindmap"]:
+                lines.append("  " * (depth + 1) + _mindmap_label(node.label))
+                if node.description and "description" not in CAPABILITIES["mindmap"]:
                     # mindmap supports child nodes: keep the description as a
                     # readable leaf instead of silently dropping it.
-                    lines.append("  " * (depth + 2) + _mindmap_label("备注：" + str(node["description"])))
-                walk(node["id"], depth + 1)
+                    lines.append("  " * (depth + 2) + _mindmap_label("备注：" + str(node.description)))
+                walk(node.id, depth + 1)
 
         walk(root, 1)
         lines.append("```")
         return f"# {title}\n\n" + "\n".join(lines) + "\n"
 
-    direction = graph.get("direction", "LR")
+    direction = graph.direction
     if direction not in {"LR", "RL", "TB", "BT"}:
         direction = "LR"
     node_ids = _mermaid_ids(graph)
     lines = ["```mermaid", f"flowchart {direction}"]
-    for node in graph["nodes"]:
-        node_id = node_ids[node["id"]]
-        shape = node.get("shape", "rect")
-        label = _escape(node["label"])
-        if node.get("description") and "description" not in capabilities(graph["kind"]):
-            label += "<br/>" + _fit_description(node["description"], f"节点「{node['label']}」", warnings)
+    for node in graph.nodes:
+        node_id = node_ids[node.id]
+        shape = node.shape or "rect"
+        label = _escape(node.label)
+        if node.description and "description" not in capabilities(graph.kind):
+            label += "<br/>" + _fit_description(node.description, f"节点「{node.label}」", warnings)
         if shape == "round":
             lines.append(f'  {node_id}(("{label}"))')
         elif shape == "pill":
@@ -210,11 +210,11 @@ def render_mermaid(graph: Graph | Mapping[str, Any], *, warnings: list[str] | No
             lines.append(f'  {node_id}{{"{label}"}}')
         else:
             lines.append(f'  {node_id}["{label}"]')
-    for edge in graph.get("edges", []):
-        source = node_ids[edge["from"]]
-        target = node_ids[edge["to"]]
-        label = edge.get("label")
-        directed = edge.get("directed", True)
+    for edge in graph.edges:
+        source = node_ids[edge.from_id]
+        target = node_ids[edge.to_id]
+        label = edge.label
+        directed = edge.directed
         if label:
             # `-->|"text"|` is always an arrow, so undirected labelled edges
             # need the plain link form `---|"text"|`; warnings promise no arrow.
