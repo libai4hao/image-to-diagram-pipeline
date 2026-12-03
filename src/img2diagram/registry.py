@@ -129,6 +129,16 @@ class RendererRegistry:
             except Exception as exc:  # noqa: BLE001 - 隔离单个插件失败
                 self.load_errors[ep.name.strip().lower()] = str(exc)
 
+    def load_plugins(self) -> tuple[str, ...]:
+        """Discover entry-point renderers now instead of on first use.
+
+        Call this before :meth:`freeze` when the frozen registry is meant to be
+        the complete snapshot: freezing first would record every plugin as a
+        load failure because registration itself is what the freeze blocks.
+        """
+        self._ensure_loaded()
+        return tuple(sorted(self._renderers))
+
     def get(self, name: str) -> RendererSpec:
         self._ensure_loaded()
         key = name.strip().lower()

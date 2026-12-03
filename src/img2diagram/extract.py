@@ -212,13 +212,33 @@ def _strip_json_fence(text: str) -> str:
     return value
 
 
+_PREFLIGHT_CACHE: dict[tuple[str, int, int], int] = {}
+_PREFLIGHT_CACHE_LIMIT = 512
+
+
 def _preflight_image(path: Path) -> int:
     """Validate one upload candidate and return its pixel count.
 
     The limits and the decode check live in :func:`img2diagram.imageutil.preflight_raster`
-    so screenshot merging cannot drift to a different per-file cap.
+    so screenshot merging cannot drift to a different per-file cap. Results are
+    memoised on (path, size, mtime_ns): one extract+render run asks the same
+    question from the cache key, the extractor and the request builder, and each
+    answer used to re-open the image.
     """
-    return preflight_raster(path, max_bytes=MAX_IMAGE_BYTES, max_pixels=MAX_TOTAL_PIXELS)
+    try:
+        stat = path.stat()
+    except OSError:
+        # Fall through so preflight_raster raises the documented message.
+        return preflight_raster(path, max_bytes=MAX_IMAGE_BYTES, max_pixels=MAX_TOTAL_PIXELS)
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    cached = _PREFLIGHT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    pixels = preflight_raster(path, max_bytes=MAX_IMAGE_BYTES, max_pixels=MAX_TOTAL_PIXELS)
+    if len(_PREFLIGHT_CACHE) >= _PREFLIGHT_CACHE_LIMIT:
+        _PREFLIGHT_CACHE.clear()
+    _PREFLIGHT_CACHE[key] = pixels
+    return pixels
 
 
 def _image_data_url(path: Path, *, expected_pixels: int | None = None) -> tuple[str, int]:
@@ -226,10 +246,10 @@ def _image_data_url(path: Path, *, expected_pixels: int | None = None) -> tuple[
 
     Shrinking the long edge to MAX_EDGE before upload directly cuts the vision
     model's input cost; the pixel budget guards against decompression bombs.
+    Callers that already preflighted pass ``expected_pixels`` so the header is
+    not parsed a second time (``verify`` below still decodes the file).
     """
-    pixels = _preflight_image(path)
-    if expected_pixels is not None and pixels != expected_pixels:
-        raise ValueError(f"Input image changed while preparing the request: {path}")
+    pixels = expected_pixels if expected_pixels is not None else _preflight_image(path)
     try:
         with Image.open(path) as image:
             image_format = image.format

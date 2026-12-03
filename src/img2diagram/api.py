@@ -26,7 +26,7 @@ from .pipeline import (
     PipelineError,
     normalise_formats,
 )
-from .registry import DEFAULT_REGISTRY
+from .registry import DEFAULT_REGISTRY, RendererRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +108,19 @@ class _BodySizeLimitMiddleware:
                 await _send_body_too_large(scope, receive, send)
 
 
+def _frozen_default_registry() -> RendererRegistry:
+    """Snapshot built-ins *and* discovered plugins, then freeze.
+
+    Freezing before discovery would make the lazy ``register`` call inside
+    ``_ensure_loaded`` hit the frozen guard, recording every entry-point renderer
+    as a load failure and turning a valid format into "Unsupported".
+    """
+    registry = DEFAULT_REGISTRY.child()
+    registry.load_plugins()
+    registry.freeze()
+    return registry
+
+
 def create_app(
     pipeline: DiagramPipeline | None = None,
     service_token: str | None = None,
@@ -124,7 +137,7 @@ def create_app(
     except ImportError as exc:  # pragma: no cover - depends on optional extra
         raise RuntimeError("HTTP API requires the optional dependency: pip install .[api]") from exc
 
-    engine = pipeline or DiagramPipeline(PipelineConfig(), registry=DEFAULT_REGISTRY.child().freeze())
+    engine = pipeline or DiagramPipeline(PipelineConfig(), registry=_frozen_default_registry())
     expected_token = service_token or os.getenv("IMG2DIAGRAM_SERVICE_TOKEN")
     app = FastAPI(title="Image-to-Diagram Pipeline API", version=__version__)
     app.add_middleware(
@@ -139,10 +152,13 @@ def create_app(
     async def optional_bearer_auth(request: Request, call_next):
         if expected_token and request.url.path.startswith("/v1/"):
             supplied = request.headers.get("authorization", "")
-            expected = f"Bearer {expected_token}"
-            # compare_digest only accepts ASCII str; a header such as "Bearer é"
-            # would raise TypeError and turn a 401 into a 500. Compare bytes.
-            matched = secrets.compare_digest(supplied.encode("utf-8", "replace"), expected.encode("utf-8"))
+            scheme, _, token = supplied.partition(" ")
+            # RFC 7235: the auth scheme is case-insensitive. Only the token is
+            # compared in constant time; compare_digest also refuses non-ASCII,
+            # so both sides go in as UTF-8 bytes.
+            matched = scheme.casefold() == "bearer" and secrets.compare_digest(
+                token.encode("utf-8", "replace"), expected_token.encode("utf-8")
+            )
             if not matched:
                 return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
         return await call_next(request)

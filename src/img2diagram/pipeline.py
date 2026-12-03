@@ -8,12 +8,12 @@ modules unless they are developing a custom renderer.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import logging
 import math
 import os
 import re
-import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -37,7 +37,7 @@ from .layout.measure import TextMeasurer
 from .merge import merge_pair
 from .model import Graph
 from .registry import DEFAULT_REGISTRY, RendererRegistry
-from .schema import DIRECTIONS, MATRIX_TYPES, GraphValidationError, validate_graph
+from .schema import DIRECTIONS, MATRIX_TYPES, GraphValidationError, is_directed, validate_graph
 
 SUPPORTED_KINDS = frozenset({"auto", "mindmap", "process", "graph", "matrix"})
 
@@ -173,10 +173,21 @@ _WINDOWS_RESERVED_NAMES = frozenset(
 )
 
 
+#: Longest basename stem before a short content hash is appended. 60 chars keeps
+#: even a CJK title under the 255-byte filename limit once the extension lands.
+_MAX_SLUG_LENGTH = 60
+
+
 def slugify(value: str) -> str:
     """Filesystem-safe basename shared by the API, CLI and batch runner."""
     slug = re.sub(r"[^\w\-]+", "-", value, flags=re.UNICODE).strip("-._").lower()
     slug = slug or "diagram"
+    if len(slug) > _MAX_SLUG_LENGTH:
+        # A model-written heading can be arbitrarily long; truncating blindly
+        # would turn two different titles into the same silent overwrite, so the
+        # tail carries a hash of the original value.
+        digest = hashlib.sha1(slug.encode("utf-8")).hexdigest()[:6]
+        slug = f"{slug[:_MAX_SLUG_LENGTH].rstrip('-._') or 'diagram'}-{digest}"
     if slug in _WINDOWS_RESERVED_NAMES:
         slug = f"{slug}-diagram"
     return slug
@@ -184,6 +195,36 @@ def slugify(value: str) -> str:
 
 # Backwards-compatible alias for internal callers that predate the rename.
 _slug = slugify
+
+#: Stitched screenshots live in ``<output_dir>/_work``; keep the newest few so a
+#: long-lived output directory does not collect one full-size PNG per run.
+_WORK_DIR = "_work"
+_KEEP_MERGED_INPUTS = 5
+
+
+def _merged_work_path(output_root: Path, images: Sequence[Path], options: Mapping[str, Any]) -> Path:
+    """Stable path per (input stat, merge options) so reruns overwrite, not pile up."""
+    digest = hashlib.sha256()
+    for path in images:
+        stat = path.stat()
+        digest.update(f"{path.name}\0{stat.st_size}\0{stat.st_mtime_ns}\0".encode())
+    digest.update(repr(sorted((str(key), repr(value)) for key, value in options.items())).encode())
+    return output_root / _WORK_DIR / f"merged-{digest.hexdigest()[:16]}.png"
+
+
+def _prune_merged_inputs(work_dir: Path, keep: int, current: Path) -> None:
+    """Drop old merge inputs, never the one this run is about to read."""
+    try:
+        candidates = sorted(work_dir.glob("merged-*.png"), key=lambda path: path.stat().st_mtime, reverse=True)
+    except OSError:
+        return
+    for path in candidates[keep:]:
+        if path == current:
+            continue
+        try:
+            path.unlink()
+        except OSError:
+            continue
 
 
 def collect_warnings(
@@ -200,7 +241,7 @@ def collect_warnings(
     for item in graph.get("uncertain") or []:
         warnings.append(f"未确认内容：{item}")
     if graph.get("kind") in {"process", "graph"}:
-        undirected = [edge for edge in graph.get("edges", []) if not edge.get("directed", True)]
+        undirected = [edge for edge in graph.get("edges", []) if not is_directed(edge)]
         if undirected:
             warnings.append(f"{len(undirected)} 条无向边按无箭头连接渲染")
     if plan is not None:
@@ -563,12 +604,20 @@ class CachingExtractor:
             hit = self._read(key, request)
             if hit is not None:
                 return hit
-            # A burst of identical requests must pay for one extraction only.
-            with self._flights.key(key):
+            # A burst of identical requests must pay for one extraction only —
+            # including when that extraction fails, which is shared through the
+            # flight entry instead of each waiter retrying upstream.
+            with self._flights.key(key) as flight:
                 hit = self._read(key, request)
                 if hit is not None:
                     return hit
-                return self._store(key, self.inner.extract(request))
+                if flight.error is not None:
+                    raise flight.error
+                try:
+                    return self._store(key, self.inner.extract(request))
+                except Exception as exc:
+                    flight.error = exc
+                    raise
         # force_refresh still refreshes the stored entry.
         return self._store(key, self.inner.extract(request))
 
@@ -591,7 +640,7 @@ class CachingExtractor:
                 matrix_type=request.matrix_type,
             )
             return Extraction(restored, warnings, cached=True)
-        except (ExtractionError, ValueError, TypeError):
+        except (ExtractionError, PipelineError, ValueError, TypeError):
             logger.warning("ignoring invalid cache entry %s…", key[:12])
             return None
 
@@ -714,7 +763,13 @@ class DiagramPipeline:
                 name = _slug(basename or graph.title)
                 for artifact_format, content in artifacts.items():
                     extension = self.registry.get(artifact_format).extension
-                    path = write_text_atomic(destination / f"{name}{extension}", content)
+                    path = destination / f"{name}{extension}"
+                    if path.exists():
+                        # Two titles can sanitise to one slug (or a rerun can hit
+                        # yesterday's export); losing the old file silently is the
+                        # one outcome a "writes artifacts" call must not hide.
+                        render_warnings.append(f"产物已覆盖：{path.name}")
+                    path = write_text_atomic(path, content)
                     paths[artifact_format] = str(path.resolve())
             except OSError as exc:
                 raise RenderingError(f"Unable to write rendered artifacts to '{destination}': {exc}") from exc
@@ -761,15 +816,16 @@ class DiagramPipeline:
                 raise InputError("Screenshot merge currently requires exactly two images")
             if output_root is None:
                 raise InputError("output_dir is required when merge options are provided")
-            # Per-run name: two concurrent runs sharing one output_dir would
-            # otherwise overwrite each other's merge input between stitching and
-            # extraction.
-            merged_path = output_root / "_work" / f"merged-{uuid.uuid4().hex[:12]}.png"
+            # Content-addressed name: two concurrent runs sharing one output_dir
+            # cannot overwrite each other's merge input, and rerunning the same
+            # screenshots reuses one file instead of leaving a new PNG per run.
+            merged_path = _merged_work_path(output_root, paths, merge)
             options = dict(merge)
             try:
                 merge_offset = merge_pair(paths[0], paths[1], merged_path, **options)
             except Exception as exc:
                 raise InputError(f"Unable to merge input screenshots: {exc}") from exc
+            _prune_merged_inputs(merged_path.parent, _KEEP_MERGED_INPUTS, merged_path)
             paths = [merged_path]
             merged_image = str(merged_path.resolve())
 

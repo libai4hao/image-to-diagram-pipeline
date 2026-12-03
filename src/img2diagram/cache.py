@@ -186,11 +186,15 @@ def default_cache_root() -> Path:
 
 
 class _LockEntry:
-    __slots__ = ("lock", "users")
+    __slots__ = ("error", "lock", "users")
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.users = 0
+        #: Failure of the in-flight extraction, shared with the callers that
+        #: queued behind it so a burst of identical failing requests does not
+        #: each pay for its own upstream attempt.
+        self.error: Exception | None = None
 
 
 class SingleFlight:
@@ -223,10 +227,14 @@ class SingleFlight:
         with self._guard:
             self._prune_idle(self.max_entries - 1)
             entry = self._locks.setdefault(key, _LockEntry())
+            if entry.users == 0:
+                # A brand-new flight: forget the previous attempt's failure so a
+                # later retry is not poisoned by an idle lock entry.
+                entry.error = None
             entry.users += 1
         try:
             with entry.lock:
-                yield
+                yield entry
         finally:
             with self._guard:
                 entry.users -= 1
