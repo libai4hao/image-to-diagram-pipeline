@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased - 0.7.1 代码审查补丁
+
+第三轮代码审核（0.7.0，423 用例基线）的落地：1 个 P1（思维导图连线侧与坐标脱节）、3 个 P2（长标题写盘失败、HTTP 插件被冻结吞掉、并发失败各自重试上游）、9 个 P3（合并输入残留、schema 与运行时口径、`directed: null`、静默忽略显式尺寸、slug 碰撞与覆盖、坏缓存不自愈、Bearer 方案名大小写、重复预检、渲染器未用冻结字段），全部附回归用例，收口于 442。
+
+- **思维导图出边方向与坐标脱节**：罗盘布局的分支如果由提示词给了 `x`/`y`，卡片位置按坐标摆放，出边却仍用预设方位，于是「分支在下方、连线从根的上边出去」。新增 `layout.contract.facing_sides()`（分层布局的 `_base_side` 迁入共用），罗盘改为 `_attachment()`：预设侧仍落在对应半平面就保留，否则按最终坐标重算。默认预设输出不变。
+- **超长标题无法落盘**：`slugify()` 无长度上限，300 字标题在付费提取之后才因 `ENAMETOOLONG` 失败，`--no-cache` 时 `graph.json` 也留不下。现在超过 60 字符截断并追加原值的 6 位 sha1，长标题可写盘，不同长标题不会塌成同一文件名。
+- **HTTP 启动时插件全部加载失败**：`create_app()` 先 `freeze()` 子副本，entry-point 插件惰性 `register` 撞冻结，全被记进 `load_errors`，请求插件格式返回 422。新增 `RendererRegistry.load_plugins()`，启动顺序改为「子副本 → 发现插件 → 冻结」。
+- **single-flight 只合并成功**：首个请求失败后，等待者各自再调一次上游（6 并发 = 6 次计费）。`_LockEntry` 增加 `error` 字段，失败写入并在同一批等待者间共享；锁无人持有后清空，后续请求可正常重试。
+- **合并输入图每次运行留一份**：`_work/merged-<uuid>.png` 不清理，跑三次留三张全尺寸 PNG。改为内容寻址的 `merged-<hash>.png`（输入大小/时间 + 拼接参数），同组截图复用一份，并按 mtime 只保留最近 5 份。
+- **JSON Schema 与运行时互不覆盖**：`matrix_type: null` 运行通过/schema 拒绝，边色 `" #fff "` 通过/拒绝，`title: "   "` 与 `uncertain: ["  "]` 拒绝/通过。schema 现在允许 `matrix_type: null` 与颜色首尾空白，并要求 title/节点 id/label/边端点/uncertain 条目含非空白字符；象限颜色同步容忍首尾空白。
+- **`directed: null` 被当成无向**：模型常把可选布尔写成 `null`，此前 canvas 出 `toEnd: "none"`、mermaid 出 `---`。新增 `schema.is_directed()`（只有 `false` 表示无向），model、两个渲染器与告警统计统一走它。
+- **`density=node`/`hybrid` 静默忽略显式尺寸**：分支或非根节点写了 `width`/`height` 却被按文本重算，且没有任何提示。树布局与双列堆叠现在分别告警「忽略非根节点显式尺寸」「忽略分支显式尺寸」。
+- **不同标题洗成同一 slug 时静默覆盖**：`"A/B"` 与 `"A:B"` 都变成 `a-b`，同目录重复渲染直接覆盖旧产物。写盘前若目标已存在，`warnings` 追加「产物已覆盖：<文件名>」。
+- **坏缓存条目不当作 miss**：kind/matrix_type 不匹配的缓存条目抛 `RenderingError` 而非未命中，缓存一直报错直到过期。`_read()` 的捕获范围补上 `PipelineError`，坏条目按 miss 重抽并覆盖。
+- **Bearer 方案名大小写敏感**：`bearer s3cret` 返回 401，只有 `Bearer` 能用。按 RFC 7235 改为 `scheme.casefold() == "bearer"`，token 用 `secrets.compare_digest` 常量时间比较。
+- **同一张图一次运行被预检 4 次**：缓存键、提取器、请求构造各自重开图片。`_preflight_image()` 增加 `(path, size, mtime_ns)` 记忆表（上限 512），`_image_data_url()` 拿到 `expected_pixels` 后不再重复预检。
+- **0.7.0 的冻结字段成死代码**：`Node.canvas_color`/`Quadrant.palette_color`/`Edge.from_id`/`to_id` 定义了却没人读。两个内置渲染器迁移到类型化 `Graph`，直接读这些字段，不再走 mapping 取值。
+- **测试**：新增 `tests/test_review_fixes_r3.py`（18 条，覆盖上述除 F5/F10/F13 外的各项；F5 在 `test_review_fixes_r2.py`、F10 在 `test_architecture.py`、F13 由 golden 与渲染器迁移覆盖）。423 → 442，`ruff check` 与 `ruff format --check` 干净。
+- 版本号 0.7.0 → 0.7.1。
+
 ## Unreleased - 0.7.x 代码复核补丁
 
 外部复核（0.7.0，395 个用例为基线）的落地补丁：3 个产出错误结果或错误类型的缺陷、4 处静默降级，以及 5 处重复实现/并发边界收敛，全部附回归用例，收口于 423。

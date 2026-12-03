@@ -2,6 +2,7 @@
 
 import base64
 import io
+import json
 import os
 import threading
 import time
@@ -284,7 +285,14 @@ def test_cache_hit_is_reconciled_without_mutating_cached_graph(tmp_path):
     assert cached["title"] == "old" and cached["direction"] == "TB"
 
 
-def test_cache_hit_still_enforces_matrix_type(tmp_path):
+def test_invalid_cache_entry_is_a_miss_not_a_failure(tmp_path):
+    """A cache entry that no longer satisfies the request must self-heal.
+
+    The key already carries kind/matrix_type, so a mismatch means the entry is
+    corrupt (hand-edited, truncated, written by an older build). Surfacing it as
+    a hard error left the pipeline broken until someone cleared the cache; it is
+    now treated exactly like a miss and overwritten by the fresh result.
+    """
     image = _png(tmp_path / "in.png")
     cached = {
         "schema_version": "1.0",
@@ -296,16 +304,29 @@ def test_cache_hit_still_enforces_matrix_type(tmp_path):
             for index, position in enumerate(("top-left", "top-right", "bottom-left", "bottom-right"), 1)
         ],
     }
+    fresh = json.loads(json.dumps(cached))
+    fresh["matrix_type"] = "swot"
 
     class StubCache:
+        def __init__(self):
+            self.written = []
+
         def get(self, key):
             return cached
 
         def put(self, key, graph):
-            raise AssertionError("cache hit must not be rewritten")
+            self.written.append(graph)
 
-    with pytest.raises(RenderingError, match="matrix_type"):
-        DiagramPipeline(cache=StubCache()).run([image], kind="matrix", matrix_type="swot", output_dir=tmp_path / "out")
+    class StubExtractor:
+        def extract(self, request):
+            return Extraction(fresh)
+
+    cache = StubCache()
+    pipeline = DiagramPipeline(cache=cache, extractor=StubExtractor())
+    result = pipeline.run([image], kind="matrix", matrix_type="swot", output_dir=tmp_path / "out")
+
+    assert result.graph["matrix_type"] == "swot"
+    assert cache.written and cache.written[0]["matrix_type"] == "swot"
 
 
 def test_pipeline_run_uses_cache_and_force_refresh(tmp_path):

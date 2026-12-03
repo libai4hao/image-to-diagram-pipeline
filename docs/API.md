@@ -24,7 +24,7 @@ python -m pip install "image-to-diagram-pipeline[extract]"
 从 Git 仓库安装（将组织和仓库地址替换为实际地址）：
 
 ```powershell
-python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.7.0"
+python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.7.1"
 ```
 
 也可以使用 Git submodule，将本仓库固定到某个 tag 或 commit，再执行 `pip install -e ./vendor/image-to-diagram-pipeline`。
@@ -59,6 +59,8 @@ artifacts = render_graph(graph, ("canvas", "mermaid"))
 ```
 
 `render_graph` 只生成内存字符串，不读写文件；适合 Web 后端、编辑器插件和自定义存储。
+
+落盘文件名是 `<slug>.<扩展名>`：`slug` 由 `title`（或显式 `basename`）清洗而来，超过 60 字符时截断并追加原值的 6 位哈希，因此长标题不会撞上 Windows/POSIX 的文件名上限，不同标题也不会静默落到同一文件。目标已存在时会覆盖，并在 `warnings` 里写明「产物已覆盖：<文件名>」。指定 `merge` 时，拼接图写在 `<output_dir>/_work/merged-<hash>.png`：按「输入文件大小/时间 + 拼接参数」内容寻址，同一组截图重复运行复用一份，目录只保留最近 5 份。
 
 ## 布局契约与选项（0.4.0 引入）
 
@@ -173,11 +175,11 @@ config, provenance = PipelineConfig.from_sources(
 
 配置文件支持 TOML（Python 3.10 需 `tomli`，已作条件依赖）或 JSON；文件中不存明文密钥，只用 `api_key_env` 指向环境变量名。CLI 提供 `--config / --base-url / --model / --timeout / --no-verify-tls / --show-config`，`--show-config` 打印各项取值来源（密钥脱敏）。
 
-缓存只存通过校验的 graph JSON，键为 sha256(带长度边界的图片字节 + 规范化参数)，参数包含抽取指纹（`extraction_fingerprint()`：system prompt、用户侧指令模板、`MAX_EDGE`/`MAX_TOKENS` 一起哈希）、`kind`、`title`、`direction`、`matrix_type` 以及实际生效的端点和模型，因此改动提示词、图像上限或请求约束都不会命中旧结果；命中时先重新校验，坏条目按未命中处理并被新结果覆盖。渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 Windows 下为 `%LOCALAPPDATA%\img2diagram\Cache`、其他平台为 `$XDG_CACHE_HOME/img2diagram`（未设置时为 `~/.cache/img2diagram`），可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。长期运行的机器不会让缓存无限增长：写入时先删过期条目（`IMG2DIAGRAM_CACHE_TTL`，默认 30 天），再按最旧优先淘汰到 `IMG2DIAGRAM_CACHE_MAX_ENTRIES`（默认 512）以内，两项都设 0 表示不限制；清理只针对缓存根目录下的 `*.json`，读命中不走目录扫描。同一进程内，同键并发请求由 `CachingExtractor` 合并成一次上游调用，其余请求等锁后直接读缓存；锁表只淘汰空闲锁，不会移除仍在使用的锁。
+缓存只存通过校验的 graph JSON，键为 sha256(带长度边界的图片字节 + 规范化参数)，参数包含抽取指纹（`extraction_fingerprint()`：system prompt、用户侧指令模板、`MAX_EDGE`/`MAX_TOKENS` 一起哈希）、`kind`、`title`、`direction`、`matrix_type` 以及实际生效的端点和模型，因此改动提示词、图像上限或请求约束都不会命中旧结果；命中时先重新校验，坏条目按未命中处理并被新结果覆盖。渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 Windows 下为 `%LOCALAPPDATA%\img2diagram\Cache`、其他平台为 `$XDG_CACHE_HOME/img2diagram`（未设置时为 `~/.cache/img2diagram`），可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。长期运行的机器不会让缓存无限增长：写入时先删过期条目（`IMG2DIAGRAM_CACHE_TTL`，默认 30 天），再按最旧优先淘汰到 `IMG2DIAGRAM_CACHE_MAX_ENTRIES`（默认 512）以内，两项都设 0 表示不限制；清理只针对缓存根目录下的 `*.json`，读命中不走目录扫描。同一进程内，同键并发请求由 `CachingExtractor` 合并成一次上游调用，其余请求等锁后直接读缓存；失败也会在这批请求间共享同一个异常，避免上游故障时变成 N 倍计费（需要重试请重新发起调用）。锁表只淘汰空闲锁，不会移除仍在使用的锁。
 
 并发护栏由 `UpstreamLimiter` 承担：同时上游调用数（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2）、排队上限（`IMG2DIAGRAM_QUEUE_TIMEOUT`，默认 30s）。limiter 是显式对象，`UpstreamLimiter(limit, queue_timeout)` 可自建，`VisionExtractor(config, limiter=...)` 可注入，因此同进程里两个 pipeline 可以有不同上限，测试也不必和全局状态打交道；省略时用 `UpstreamLimiter.from_env()`，并在**构造时**（而不是导入时）读环境变量。`slot(wait=0)` 非阻塞，满员立刻抛 `ExtractBusy`；HTTP `/convert` 正是用它做准入，饱和时直接 503 + `Retry-After`，不再占着线程池线程排队。单次请求最多 4 张图、单文件不超过 50 MiB、总像素上限 40MP、长边超过 2048 先缩放再发送、上游 `max_tokens` 上限 8192、响应体不超过 4 MiB。所有重试共享同一个超时截止时间。
 
-注册表：`RendererRegistry` 为实例（`child()` 继承、`freeze()` 冻结快照），HTTP 启动时冻结子副本。`RendererSpec` 字段为 `name`、`extension`、`render`、`builtin`、`wants_layout`（`True` 时以 `render(graph, layout)` 调用）、`accepts_warnings`（`True` 时以 `render(graph, warnings=list)` 调用）、`capabilities`（该格式可无损渲染的字段集合）。entry-point 插件（组名 `img2diagram.renderers`）惰性加载，单个插件失败只记入 `load_errors`，在被请求时才报错，其余格式不受影响。模块级的 `register_renderer` / `unregister_renderer` / `list_renderers` 是进程级便利接口，转调 `DEFAULT_REGISTRY`，签名与行为不变；需要隔离的服务应自己持有 `RendererRegistry` 实例。
+注册表：`RendererRegistry` 为实例（`child()` 继承、`freeze()` 冻结快照），HTTP 启动时先 `load_plugins()` 完成 entry-point 发现，再冻结子副本（先冻结会让惰性注册的插件全部记成加载失败）。`RendererSpec` 字段为 `name`、`extension`、`render`、`builtin`、`wants_layout`（`True` 时以 `render(graph, layout)` 调用）、`accepts_warnings`（`True` 时以 `render(graph, warnings=list)` 调用）、`capabilities`（该格式可无损渲染的字段集合）。entry-point 插件（组名 `img2diagram.renderers`）惰性加载，单个插件失败只记入 `load_errors`，在被请求时才报错，其余格式不受影响。模块级的 `register_renderer` / `unregister_renderer` / `list_renderers` 是进程级便利接口，转调 `DEFAULT_REGISTRY`，签名与行为不变；需要隔离的服务应自己持有 `RendererRegistry` 实例。
 
 环境变量在进程内首次读取后缓存：`IMG2DIAGRAM_MAX_CONCURRENCY`、`IMG2DIAGRAM_QUEUE_TIMEOUT` 在构造 `UpstreamLimiter` 时读取（默认 pipeline 在创建时构造），改值需要重启进程或新建 pipeline。
 
@@ -249,7 +251,7 @@ img2diagram serve --host 127.0.0.1 --port 8765
 
 健康检查：`GET /health`（公开）
 
-设置 `IMG2DIAGRAM_SERVICE_TOKEN` 或在 Python `create_app(service_token="...")` 传入后，所有 `/v1/*` 接口都必须携带 `Authorization: Bearer <token>`；未设置时不启用应用层认证。远程部署还应配合 HTTPS、反向代理限流与网络访问控制。
+设置 `IMG2DIAGRAM_SERVICE_TOKEN` 或在 Python `create_app(service_token="...")` 传入后，所有 `/v1/*` 接口都必须携带 `Authorization: Bearer <token>`（认证方案名大小写不敏感，token 恒定时比较）；未设置时不启用应用层认证。远程部署还应配合 HTTPS、反向代理限流与网络访问控制。
 
 ### 已有 graph JSON：`POST /v1/diagrams/render`
 
@@ -310,7 +312,7 @@ HTTP 层的状态码约定：
 
 ## 图模型（Graph，0.7.0 引入）
 
-`graph.json` 是无类型 JSON。`model.py` 把它一次性校验并解析成冻结的 `Graph`（以及 `Node` / `Edge` / `Quadrant`），此后布局与渲染都读类型化字段，不再逐层 `.get()` 加防御判断。
+`graph.json` 是无类型 JSON。`model.py` 把它一次性校验并解析成冻结的 `Graph`（以及 `Node` / `Edge` / `Quadrant`），渲染器此后读类型化字段；布局仍按 mapping 读取几何字段，`int_field` 统一处理 `null`。
 
 ```python
 from img2diagram import Graph

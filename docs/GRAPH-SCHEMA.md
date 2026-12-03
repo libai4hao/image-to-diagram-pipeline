@@ -48,7 +48,7 @@
 
 `kind` 为 `graph`，使用与流程图相同的 nodes/edges 结构；单条边可设置 `directed: false` 表示无向关系。无向边在 Mermaid 中输出 `---`，在 Canvas 中显式写 `toEnd: "none"`（Canvas 默认是箭头，必须显式取消）；有向边显式写 `toEnd: "arrow"`。
 
-环状关系（例如 A → B → A）无法用拓扑分层表达：有坐标时按坐标摆放，无坐标时改用网格布局，并把「布局为估算」写入 `PipelineResult.warnings`。连线附着方向始终由最终坐标决定，与拓扑层级无关。
+环状关系（例如 A → B → A）无法用拓扑分层表达：有坐标时按坐标摆放，无坐标时改用网格布局，并把「布局为估算」写入 `PipelineResult.warnings`。连线附着方向始终由最终坐标决定，与拓扑层级无关；思维导图的罗盘布局同理——九宫预设只决定默认位置，卡片一旦带了显式 `x`/`y` 并落到另一侧，出边会改从朝向卡片的那条边出发。
 
 ## 必填字段与校验分工
 
@@ -56,9 +56,9 @@
 
 - `schema_version` 必须等于 `"1.0"`，`title` 必须非空，`kind` 必须是四种之一。
 - `nodes[].id` / `label` 非空且唯一；`order` 必须是整数；`x`/`y` 为数值，`width`/`height` 为正数；坐标与尺寸绝对值不超过 JavaScript 安全整数 `9007199254740991`；`shape` 只能取 `rect`、`round`、`pill`、`diamond`；`color` 只接受 Canvas 颜色编号 1–6（整数或数字字符串）。
-- `edges[].from` / `to` 必须引用已有节点；`directed` 必须是布尔值；`label` 必须是字符串。
-- 边 `color` 只接受 Canvas 颜色编号 `"1"`–`"6"` 或十六进制颜色；象限 `canvas_color`（可选）同节点 `color`，只接受 1–6。
-- 象限 `color` / `fill` 必须是十六进制颜色（`#RGB` 或 `#RRGGBB`）；四个 `position` 必须齐全且不重复。
+- `edges[].from` / `to` 必须引用已有节点（非空白字符串）；`directed` 可为布尔或 `null`——只有 `false` 表示无向，`null` 与缺省一样按有向处理；`label` 必须是字符串。
+- 边 `color` 只接受 Canvas 颜色编号 `"1"`–`"6"` 或十六进制颜色（首尾空白会被忽略）；象限 `canvas_color`（可选）同节点 `color`，只接受 1–6。
+- 象限 `color` / `fill` 必须是十六进制颜色（`#RGB` 或 `#RRGGBB`，首尾空白忽略）；四个 `position` 必须齐全且不重复。
 - `uncertain` 必须是非空字符串数组。
 - 与 `kind` 无关：`nodes`、`edges`、`quadrants` 只要出现在文档里，就必须满足上述形状与引用规则。即使该类型不渲染它们（mindmap 的 `edges`、matrix 的 `nodes`），`Graph.from_dict()` 也会解析整个文档，跳过校验只会把校验错误变成模型层的 `KeyError`。
 
@@ -97,6 +97,8 @@ Canvas 使用四张固定坐标卡片保持 2×2 空间关系；Mermaid 使用�
 仓库提供 [JSON Schema 1.0](../schemas/graph.schema.json)，可供 Node.js、Java、.NET 等调用方在提交 graph JSON 前进行字段级校验。同一份文件也随 wheel 分发在 `img2diagram/schemas/graph.schema.json`，安装后可直接取用，不必回到仓库根目录；测试会比对两份内容，防止漂移。
 
 Python 侧的 `validate_graph()` 还会检查 JSON Schema 难以表达的引用关系，例如 mindmap 的 parent 必须存在、不得形成环，process/graph 的边必须引用已有节点，以及 matrix 四个象限的位置必须齐全且不重复。两层校验建议同时使用。
+
+两份校验的严格程度已对齐：schema 允许 `matrix_type: null`（非 matrix 类型常见），也允许颜色首尾空白；`title`、`id`、`label`、`uncertain` 条目在两边都要求含非空白字符。运行时比 schema 多出的规则（引用存在性、parent 环、四象限齐全）属于引用层，schema 无法表达，`test_schema_contract.py` 用同一批样例同时跑两个校验器防止再次漂移。
 
 ## 提取不确定性与警告
 

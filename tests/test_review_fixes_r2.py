@@ -315,7 +315,7 @@ def test_body_limit_does_not_respond_twice_after_a_started_response():
 
 
 # --------------------------------------------------------- per-run artifacts
-def test_merge_input_path_is_unique_per_run(tmp_path, monkeypatch):
+def test_merge_input_path_is_content_addressed(tmp_path, monkeypatch):
     graph = {"schema_version": "1.0", "title": "t", "kind": "graph", "nodes": [{"id": "a", "label": "A"}], "edges": []}
     monkeypatch.setattr("img2diagram.pipeline.extract_graph", lambda *args, **kwargs: graph)
     first_image = _png(tmp_path / "a.png")
@@ -324,10 +324,30 @@ def test_merge_input_path_is_unique_per_run(tmp_path, monkeypatch):
 
     first = pipeline.run([first_image, second_image], merge={"offset": (0, 0)}, output_dir=tmp_path / "out")
     second = pipeline.run([first_image, second_image], merge={"offset": (0, 0)}, output_dir=tmp_path / "out")
+    other = pipeline.run([first_image, second_image], merge={"offset": (5, 5)}, output_dir=tmp_path / "out")
 
+    # Same screenshots and same offset: one file, reused instead of piling up.
     assert first.merged_image and second.merged_image
-    assert first.merged_image != second.merged_image
-    assert Path(first.merged_image).is_file() and Path(second.merged_image).is_file()
+    assert first.merged_image == second.merged_image
+    assert Path(first.merged_image).is_file()
+    # Different stitch parameters are a different merge input.
+    assert other.merged_image and other.merged_image != first.merged_image
+
+
+def test_merge_work_dir_keeps_only_the_newest_inputs(tmp_path, monkeypatch):
+    graph = {"schema_version": "1.0", "title": "t", "kind": "graph", "nodes": [{"id": "a", "label": "A"}], "edges": []}
+    monkeypatch.setattr("img2diagram.pipeline.extract_graph", lambda *args, **kwargs: graph)
+    first_image = _png(tmp_path / "a.png")
+    second_image = _png(tmp_path / "b.png")
+    pipeline = DiagramPipeline(PipelineConfig(model="m"))
+
+    for offset in range(7):
+        pipeline.run([first_image, second_image], merge={"offset": (offset, offset)}, output_dir=tmp_path / "out")
+
+    work = tmp_path / "out" / "_work"
+    kept = sorted(work.glob("merged-*.png"))
+    assert len(kept) == 5  # 7 distinct merges, newest five retained
+    assert max(kept, key=lambda path: path.stat().st_mtime).is_file()
 
 
 @pytest.mark.parametrize("title", ["CON", "NUL", "com1", "LPT9"])

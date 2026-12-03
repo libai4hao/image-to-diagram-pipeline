@@ -264,7 +264,7 @@ print(result.graph_path, result.output_paths)
 
 ### 安装卡在构建阶段时
 
-如果 `pip install -e .` 长时间停在 setuptools 构建（CPU 占用升高、迟迟不返回），改用非 editable 安装：`pip install .`，或从远端固定版本 `pip install "image-to-diagram-pipeline[extract] @ git+https://github.com/libai4hao/image-to-diagram-pipeline.git@v0.7.0"`。editable 安装只是开发期便利，运行时不需要。
+如果 `pip install -e .` 长时间停在 setuptools 构建（CPU 占用升高、迟迟不返回），改用非 editable 安装：`pip install .`，或从远端固定版本 `pip install "image-to-diagram-pipeline[extract] @ git+https://github.com/libai4hao/image-to-diagram-pipeline.git@v0.7.1"`。editable 安装只是开发期便利，运行时不需要。
 
 ### 批量接入
 
