@@ -2,23 +2,23 @@
 
 ## Unreleased - 0.7.x 代码复核补丁
 
-外部复核（0.7.0，395 个用例为基线）的落地补丁：3 个产出错误结果或错误类型的缺陷、4 处静默降级，以及 5 处重复实现/并发边界收敛，全部附回归用例，收口于 419。
+外部复核（0.7.0，395 个用例为基线）的落地补丁：3 个产出错误结果或错误类型的缺陷、4 处静默降级，以及 5 处重复实现/并发边界收敛，全部附回归用例，收口于 423。
 
 - **矩阵条目描述被二次转义**：`render_mermaid` 先把条目行拼好再整体 `_escape()`，导致描述里的 `<br/>` 与实体变成字面量 `&amp;lt;br/&amp;gt;`。现在只转义条目文本本身，已转义的描述直接拼接（与 flowchart 分支一致），并把恒真的能力判断收成模块级 `_MATRIX_ITEM_DESCRIPTION_INLINED`。
-- **校验与模型解析不一致**：`validate_graph` 按 `kind` 跳过不渲染的集合（mindmap 的 `edges`、matrix 的 `nodes`/`edges`），而 `Graph._parse()` 无条件解析整个文档，于是畸形但“用不到”的数组会在模型层抛 `KeyError`——`save_graph`、`Extraction` 构造、坏缓存条目重校验都只捕 `GraphValidationError`，缓存因此可能一直报错而不自愈。现在只要 `nodes`/`edges`/`quadrants` 出现在文档里就校验形状与引用；`Graph.from_dict` 另加兜底，把 `_parse` 的 `KeyError`/`TypeError`/`AttributeError` 统一转成 `GraphValidationError`。
+- **校验与模型解析不一致**：`validate_graph` 按 `kind` 跳过不渲染的集合（mindmap 的 `edges`、matrix 的 `nodes`/`edges`），而 `Graph._parse()` 无条件解析整个文档，于是畸形但“用不到”的数组会在模型层抛 `KeyError`——`save_graph`、`Extraction` 构造、坏缓存条目重校验都只捕 `GraphValidationError`，缓存因此可能一直报错而不自愈。现在只要 `nodes`/`edges`/`quadrants` 出现在文档里就校验形状与引用；`Graph.from_dict` 另加兜底，把 `_parse` 的 `KeyError`/`TypeError`/`ValueError`/`AttributeError` 统一转成 `GraphValidationError`。
 - **图片预算的错误类型取决于是否启用缓存**：超过 `MAX_IMAGES` 或像素预算时，带缓存抛 `InputError`（HTTP 400，付费前失败），不带缓存抛 `ExtractionError`（HTTP 502）。新增 `_validate_image_budget()`，由 `VisionExtractor` 与 `CachingExtractor.key_for` 共用，两条路径都在付费前抛 `InputError`；`_validate_request()` 保持与供应商无关（不要求图片可解码，注入 fixture 的自定义 extractor 不受影响）。
 - **罗盘布局静默退回双列堆叠**：分支卡片重叠时整图换成 `balanced`，所有卡片位置变化却没有任何告警。现在回退会写入「一级分支卡片重叠，已改用双列堆叠布局」；`fit="strict"` 下仍重叠也会告警并保留显式尺寸。
 - **平行无向边被误判为环**：同一对节点的两条无向边会让 DFS 从另一端把灰祖先认成环，`cycle_backedge_ratio` 随即触发网格布局并输出假的「检测到环状关系」。现在无向关系按无序点对去重：重复边既不进入邻接表也不进入排名图，真实无向环仍能被检出。
 - **矩阵在 `strict` 下从不告警**：分层与罗盘都会提示「文本超出显式高度」，矩阵缺失；现在按象限告警。
 - **HTTP `/convert` 硬编码 4 张图**：改为复用 `extract.MAX_IMAGES`，上限调整时不再两处漂移。
 - **`--show-config` 对未设置的密钥显示 `default (masked)`**：改为按取值判断，未设置时如实显示 `default (unset)`。
-- **图片预检两份实现**：`extract.py` 与 `merge.py` 各有一份 `_preflight_image` 和各自的上限常量，改一侧另一侧会静默停在旧值。新增 `imageutil.preflight_raster(path, max_bytes=, max_pixels=)`，两处只留薄包装（错误文案、解码异常归一）。
+- **图片预检两份实现**：`extract.py` 与 `merge.py` 各有一份 `_preflight_image` 和各自的上限常量，改一侧另一侧会静默停在旧值。新增 `imageutil.preflight_raster(path, max_bytes=, max_pixels=)`，两处只留薄包装（错误文案、解码异常归一），并共享 `imageutil.DEFAULT_RASTER_MAX_BYTES` / `DEFAULT_RASTER_MAX_PIXELS` 规范常量，改上限不再两处漂移。
 - **`child_map()` 与 `Graph.children()` 双份分组排序**：`Graph.children()` 改为委托 `schema.child_map()`，排序规则（含 `order` 类型校验）只剩一处。
 - **请求体上限中间件可能二次响应**：应用已发出 `response.start` 后再遇到超限，会再发一次 413 start（ASGI 协议错误）。现在记录 `started`，此时只截断 body；尚未开始响应时仍返回 413。
 - **合并输入图固定文件名**：并发跑同一个 `output_dir` 时两次运行互相覆盖 `_work/merged-input.png`。改为每次运行使用 `_work/merged-<token>.png`。
 - **Windows 保留设备名**：标题为 `CON`/`NUL`/`COM1`/`LPT9` 时生成的 `con.canvas` 在 Windows 上写入失败（扩展名不能豁免），`slugify()` 现在追加 `-diagram`。
-- **测试**：新增 `tests/test_review_fixes_r2.py`（24 条：转义、两个校验器一致性、`_parse` 兜底、付费前预算、回退与 strict 告警、真假环、HTTP 上限、`--show-config`、预检合并、体限中间件、唯一合并路径、保留名）；`test_public_api.py` 的两处占位字节改为真实 PNG，以匹配新的付费前解码。395 → 419，`ruff check` 与 `ruff format --check` 干净。
-- **文档与代码一致性**：`docs/API.md` 的 `from img2diagram import get_renderer` 此前会 `ImportError`，`get_renderer` 现已随 `register_renderer` 一起从包根导出；`DiagramLayout` 字段清单补 `cycle`，`RendererSpec` 补 `capabilities`，`strategy` 取值补 `balanced`/`tree`；README 的 `imageutil.py` 说明补上图像预检。新增 3 条门禁：文档中的包级导入必须可解析、`DiagramLayout`/`RendererSpec` 字段必须全部出现在 `API.md`。419 → 422。
+- **测试**：新增 `tests/test_review_fixes_r2.py`（25 条：转义、两个校验器一致性、`_parse` 兜底、付费前预算、回退与 strict 告警、真假环、HTTP 上限、`--show-config`、预检合并、体限中间件、唯一合并路径、保留名）；`test_public_api.py` 的两处占位字节改为真实 PNG，以匹配新的付费前解码。395 → 420，`ruff check` 与 `ruff format --check` 干净。
+- **文档与代码一致性**：`docs/API.md` 的 `from img2diagram import get_renderer` 此前会 `ImportError`，`get_renderer` 现已随 `register_renderer` 一起从包根导出；`DiagramLayout` 字段清单补 `cycle`，`RendererSpec` 补 `capabilities`，`strategy` 取值补 `balanced`/`tree`；README 的 `imageutil.py` 说明补上图像预检。新增 3 条门禁：文档中的包级导入必须可解析、`DiagramLayout`/`RendererSpec` 字段必须全部出现在 `API.md`。420 → 423。
 
 ## Unreleased - graph 类型化（0.7.0）
 

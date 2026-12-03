@@ -11,11 +11,16 @@ from typing import Any
 
 from PIL import Image, ImageOps
 
-from .imageutil import flatten_to_rgb, preflight_raster
+from .imageutil import (
+    DEFAULT_RASTER_MAX_BYTES,
+    DEFAULT_RASTER_MAX_PIXELS,
+    flatten_to_rgb,
+    preflight_raster,
+)
 
 RATIO_TEST = 0.72
-MAX_INPUT_BYTES = 50 * 1024 * 1024
-MAX_INPUT_PIXELS = 40_000_000
+MAX_INPUT_BYTES = DEFAULT_RASTER_MAX_BYTES
+MAX_INPUT_PIXELS = DEFAULT_RASTER_MAX_PIXELS
 MAX_CANVAS_PIXELS = 80_000_000
 
 

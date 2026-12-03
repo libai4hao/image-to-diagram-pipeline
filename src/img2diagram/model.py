@@ -203,7 +203,7 @@ class Graph(_JsonView):
         data = validate_graph(dict(graph))
         try:
             return cls._parse(data)
-        except (KeyError, TypeError, AttributeError) as exc:
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
             # validate_graph polices the documented shape; this guards the field
             # access in _parse, so constructing a Graph always fails with
             # GraphValidationError (renderers, save_graph and the cache all catch

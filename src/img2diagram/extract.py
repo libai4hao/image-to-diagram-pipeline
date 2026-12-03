@@ -21,7 +21,12 @@ from urllib.parse import urlsplit, urlunsplit
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from .imageutil import flatten_to_rgb, preflight_raster
+from .imageutil import (
+    DEFAULT_RASTER_MAX_BYTES,
+    DEFAULT_RASTER_MAX_PIXELS,
+    flatten_to_rgb,
+    preflight_raster,
+)
 
 try:
     import requests
@@ -175,8 +180,8 @@ def default_limiter() -> UpstreamLimiter:
 
 
 MAX_IMAGES = 4
-MAX_TOTAL_PIXELS = 40_000_000
-MAX_IMAGE_BYTES = 50 * 1024 * 1024
+MAX_TOTAL_PIXELS = DEFAULT_RASTER_MAX_PIXELS
+MAX_IMAGE_BYTES = DEFAULT_RASTER_MAX_BYTES
 MAX_EDGE = 2048
 MAX_TOKENS = 8192
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024

@@ -129,6 +129,18 @@ def test_malformed_optional_block_fails_as_a_validation_error(tmp_path):
         save_graph(graph, tmp_path / "graph.json")
 
 
+def test_non_numeric_matrix_rows_fails_as_a_validation_error(tmp_path):
+    """int(matrix.rows) 的 ValueError 也必须收口成 GraphValidationError，不能泄漏裸 ValueError。"""
+    graph = _process(["A", "B"], [("A", "B")])
+    graph["matrix"] = {"rows": "abc"}  # validate_graph 只在 kind=matrix 时检查 rows/columns
+    validate_graph(graph)
+
+    with pytest.raises(GraphValidationError, match="malformed graph document"):
+        Graph.from_dict(graph)
+    with pytest.raises(RenderingError):
+        save_graph(graph, tmp_path / "graph.json")
+
+
 # --------------------------------------------------- cheap pre-flight budgets
 def test_too_many_images_is_an_input_error_before_any_paid_call(tmp_path, monkeypatch):
     images = [_png(tmp_path / f"i{index}.png") for index in range(MAX_IMAGES + 1)]

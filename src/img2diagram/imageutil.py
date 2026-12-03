@@ -6,7 +6,18 @@ from pathlib import Path
 
 from PIL import Image
 
-__all__ = ["flatten_to_rgb", "preflight_raster"]
+__all__ = [
+    "DEFAULT_RASTER_MAX_BYTES",
+    "DEFAULT_RASTER_MAX_PIXELS",
+    "flatten_to_rgb",
+    "preflight_raster",
+]
+
+# Canonical per-file raster budget shared by the vision upload path and
+# screenshot merging, so raising a cap on one side cannot silently leave the
+# other behind (the two used to keep independent copies of the same numbers).
+DEFAULT_RASTER_MAX_BYTES = 50 * 1024 * 1024
+DEFAULT_RASTER_MAX_PIXELS = 40_000_000
 
 
 def flatten_to_rgb(image: Image.Image) -> Image.Image:
