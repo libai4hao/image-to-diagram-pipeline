@@ -41,6 +41,22 @@ class Box:
         return self.x < other.right and other.x < self.right and self.y < other.bottom and other.y < self.bottom
 
 
+def facing_sides(source: Box, target: Box, fallback: tuple[str, str]) -> tuple[str, str]:
+    """Attachment sides implied by where ``target`` sits relative to ``source``.
+
+    Shared by the layered engine and the mindmap compass, so an explicitly
+    positioned card is attached on the side that actually faces it instead of
+    keeping a preset that no longer matches the geometry.
+    """
+    dx = target.cx - source.cx
+    dy = target.cy - source.cy
+    if abs(dx) >= abs(dy) and abs(dx) >= 1:
+        return ("right", "left") if dx >= 0 else ("left", "right")
+    if abs(dy) >= 1:
+        return ("bottom", "top") if dy >= 0 else ("top", "bottom")
+    return fallback
+
+
 @dataclass(frozen=True)
 class EdgePlan:
     index: int  # index into graph['edges']; compass uses branch order

@@ -17,7 +17,7 @@ import math
 from typing import Any
 
 from ..schema import child_map, int_field
-from .contract import Box, DiagramLayout, EdgePlan, LayoutOptions, bounding_box
+from .contract import Box, DiagramLayout, EdgePlan, LayoutOptions, bounding_box, facing_sides
 from .measure import HeuristicMeasurer, TextMeasurer
 
 # x, y, width, height, attachment side from the root, branch colour.
@@ -83,6 +83,22 @@ def _root_box(graph: dict[str, Any]) -> Box:
     )
 
 
+def _attachment(root: Box, branch: Box, preferred: str) -> tuple[str, str]:
+    """Keep the preset feel when it still matches, otherwise face the card.
+
+    The compass presets describe the historical ring; a model-supplied ``x``/``y``
+    can move a card to the opposite side without changing its preset index, so
+    the preset is only kept while the card is actually on that side.
+    """
+    if preferred in {"top", "bottom"}:
+        aligned = branch.cy < root.cy if preferred == "top" else branch.cy > root.cy
+    else:
+        aligned = branch.cx < root.cx if preferred == "left" else branch.cx > root.cx
+    if aligned:
+        return preferred, _OPPOSITE[preferred]
+    return facing_sides(root, branch, (preferred, _OPPOSITE[preferred]))
+
+
 def _compass(
     graph: dict[str, Any],
     children: dict[str, list[dict[str, Any]]],
@@ -103,13 +119,15 @@ def _compass(
             height = max(height, needed)
         elif needed > height:
             warnings.append(f"分支 {branch['id']} 的文本可能超出 strict 固定高度")
-        boxes[branch["id"]] = Box(
+        box = Box(
             int_field(branch, "x", root_box.x + dx),
             int_field(branch, "y", root_box.y + dy),
             width,
             height,
         )
-        plans.append(EdgePlan(index, side, _OPPOSITE[side]))
+        boxes[branch["id"]] = box
+        from_side, to_side = _attachment(root_box, box, side)
+        plans.append(EdgePlan(index, from_side, to_side))
     return DiagramLayout(
         kind="mindmap",
         strategy="compass",
@@ -167,6 +185,11 @@ def _balanced(
     ignored = [branch["id"] for branch in branches if branch.get("x") is not None or branch.get("y") is not None]
     if ignored:
         warnings.append("分支数超过罗盘预设，已改用双列堆叠布局，忽略分支显式坐标：" + ", ".join(ignored))
+    ignored_sizes = [
+        branch["id"] for branch in branches if branch.get("width") is not None or branch.get("height") is not None
+    ]
+    if ignored_sizes:
+        warnings.append("双列堆叠布局按文本重新计算尺寸，忽略分支显式尺寸：" + ", ".join(ignored_sizes))
     return DiagramLayout(
         kind="mindmap",
         strategy="balanced",
@@ -237,6 +260,15 @@ def _tree(
     if ignored:
         warnings.append(
             f"density='{options.density}' 按树结构重新放置节点，忽略非根节点显式坐标：" + ", ".join(ignored)
+        )
+    ignored_sizes = [
+        node["id"]
+        for node in graph["nodes"]
+        if node["id"] != graph["root"] and (node.get("width") is not None or node.get("height") is not None)
+    ]
+    if ignored_sizes:
+        warnings.append(
+            f"density='{options.density}' 按树结构重新计算尺寸，忽略非根节点显式尺寸：" + ", ".join(ignored_sizes)
         )
     return DiagramLayout(
         kind="mindmap",

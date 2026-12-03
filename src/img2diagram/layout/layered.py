@@ -11,8 +11,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from ..schema import DIRECTIONS, GraphValidationError, int_field
-from .contract import Box, DiagramLayout, EdgePlan, LayoutOptions, bounding_box
+from ..schema import DIRECTIONS, GraphValidationError, int_field, is_directed
+from .contract import Box, DiagramLayout, EdgePlan, LayoutOptions, bounding_box, facing_sides
 from .measure import HeuristicMeasurer, TextMeasurer
 
 SIDES = ("right", "bottom", "left", "top")
@@ -34,7 +34,7 @@ def _dfs_edges(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> tupl
     # the ancestor is still grey) cannot look like a cycle the source never had.
     undirected_pairs: set[frozenset[str]] = set()
     for index, edge in enumerate(edges):
-        undirected = not edge.get("directed", True)
+        undirected = not is_directed(edge)
         if undirected and edge["to"] != edge["from"]:
             pair = frozenset((edge["from"], edge["to"]))
             if pair in undirected_pairs:
@@ -61,7 +61,7 @@ def _dfs_edges(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> tupl
             stack[-1] = (current, cursor + 1, parent_edge)
             edge_index = indices[cursor]
             edge = edges[edge_index]
-            if edge_index == parent_edge and not edge.get("directed", True):
+            if edge_index == parent_edge and not is_directed(edge):
                 continue
             target = edge["to"] if edge["from"] == current else edge["from"]
             traversal.setdefault(edge_index, (current, target))
@@ -92,7 +92,7 @@ def _rank_edges(
     for index, edge in enumerate(edges):
         if edge["from"] == edge["to"]:
             continue
-        if not edge.get("directed", True):
+        if not is_directed(edge):
             pair = frozenset((edge["from"], edge["to"]))
             if pair in seen_undirected:
                 # Already ranked: a parallel duplicate carries no extra rank and,
@@ -335,16 +335,6 @@ def _push_out(box: Box, placed: list[Box], horizontal: bool, gutter_cross: int) 
     return candidate
 
 
-def _base_side(source: Box, target: Box, fallback: tuple[str, str]) -> tuple[str, str]:
-    dx = target.cx - source.cx
-    dy = target.cy - source.cy
-    if abs(dx) >= abs(dy) and abs(dx) >= 1:
-        return ("right", "left") if dx >= 0 else ("left", "right")
-    if abs(dy) >= 1:
-        return ("bottom", "top") if dy >= 0 else ("top", "bottom")
-    return fallback
-
-
 def _fallback_sides(levels: dict[str, int], direction: str, source: str, target: str) -> tuple[str, str]:
     forward = (levels.get(target, 0) >= levels.get(source, 0)) == (direction in {"LR", "TB"})
     if direction in {"TB", "BT"}:
@@ -370,7 +360,7 @@ def _assign_sides(
         elif index in back and strategy == "layered":
             plans.append(("bottom", "bottom") if horizontal else ("right", "right"))
         else:
-            plans.append(_base_side(boxes[source], boxes[target], _fallback_sides(levels, direction, source, target)))
+            plans.append(facing_sides(boxes[source], boxes[target], _fallback_sides(levels, direction, source, target)))
     # Same node pair drawn more than once: rotate each extra copy so the
     # connections do not sit exactly on top of each other.
     if options.vary_parallel_edges:
