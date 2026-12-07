@@ -78,6 +78,43 @@ def test_reconcile_fills_and_flags_order():
     assert any("order 重复" in w for w in warnings)
 
 
+def test_reconcile_appends_missing_order_after_explicit_max():
+    graph = {
+        "kind": "mindmap",
+        "nodes": [
+            {"id": "r", "parent": None},
+            {"id": "a", "parent": "r", "order": 1},
+            {"id": "b", "parent": "r"},
+        ],
+    }
+    out, warnings = reconcile(graph)
+    # 旧实现按同级下标补 1，与 a 撞车且只报"重复"；现在接在最大序号之后
+    assert out["nodes"][2]["order"] == 2
+    assert any("缺少 order" in w and "2" in w for w in warnings)
+
+
+def test_reconcile_keeps_input_order_with_sparse_explicit_orders():
+    graph = {
+        "schema_version": "1.0",
+        "kind": "mindmap",
+        "title": "sparse",
+        "root": "r",
+        "nodes": [
+            {"id": "r", "label": "root", "parent": None},
+            {"id": "a", "label": "A", "parent": "r", "order": 5},
+            {"id": "b", "label": "B", "parent": "r"},
+            {"id": "c", "label": "C", "parent": "r", "order": 6},
+        ],
+    }
+    out, _ = reconcile(graph)
+    assert out["nodes"][2]["order"] == 6
+    # 渲染按 order 稳定排序：补齐的分支不应被挪到最前
+    from img2diagram.model import Graph
+
+    ordered = [node.id for node in Graph.coerce(out).children()["r"]]
+    assert ordered == ["a", "b", "c"]
+
+
 # --------------------------------------------------------------------- config
 def test_config_precedence_chain():
     values, prov = resolve(

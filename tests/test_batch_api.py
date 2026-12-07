@@ -288,6 +288,40 @@ def test_http_convert_validates_format_before_extraction():
     assert "canvs" in response.json()["detail"]
 
 
+def test_http_convert_rejects_oversized_single_file(monkeypatch):
+    from img2diagram import api
+
+    # 与 docs/API.md 的 413 条目对齐：单文件 20 MiB、合计 60 MiB
+    assert (api.MAX_UPLOAD_FILE_BYTES, api.MAX_UPLOAD_TOTAL_BYTES) == (20 * 1024 * 1024, 60 * 1024 * 1024)
+    monkeypatch.setattr(api, "MAX_UPLOAD_FILE_BYTES", 4)
+    client = TestClient(create_app())
+    response = client.post(
+        "/v1/diagrams/convert",
+        data={"formats": "mermaid"},
+        files={"files": ("big.png", b"12345", "image/png")},
+    )
+    assert response.status_code == 413
+    assert response.json()["detail"] == "File too large: big.png"
+
+
+def test_http_convert_rejects_oversized_combined_upload(monkeypatch):
+    from img2diagram import api
+
+    monkeypatch.setattr(api, "MAX_UPLOAD_FILE_BYTES", 8)
+    monkeypatch.setattr(api, "MAX_UPLOAD_TOTAL_BYTES", 6)
+    client = TestClient(create_app())
+    response = client.post(
+        "/v1/diagrams/convert",
+        data={"formats": "mermaid"},
+        files=[
+            ("files", ("a.png", b"1234", "image/png")),
+            ("files", ("b.png", b"5678", "image/png")),
+        ],
+    )
+    assert response.status_code == 413
+    assert response.json()["detail"].startswith("Combined upload exceeds")
+
+
 def test_http_convert_maps_upstream_failure_to_502():
     from img2diagram import ExtractionError
 

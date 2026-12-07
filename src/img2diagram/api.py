@@ -32,6 +32,10 @@ logger = logging.getLogger(__name__)
 
 MAX_RENDER_BODY_BYTES = 8 * 1024 * 1024
 MAX_CONVERT_BODY_BYTES = 64 * 1024 * 1024
+# 上传大小上限独立于核心栅格预算（imageutil.DEFAULT_RASTER_MAX_BYTES 为 50 MiB）：
+# HTTP 层为防 DoS 设更小上限，用独立命名常量避免与共享预算混淆。
+MAX_UPLOAD_FILE_BYTES = 20 * 1024 * 1024
+MAX_UPLOAD_TOTAL_BYTES = 60 * 1024 * 1024
 
 
 class _BodyTooLarge(Exception):
@@ -218,21 +222,23 @@ def create_app(
                 layout_options = LayoutOptions.from_dict(json.loads(layout))
             except (TypeError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=f"layout: {exc}") from exc
-        max_file_bytes = 20 * 1024 * 1024
         paths: list[Path] = []
         total_bytes = 0
         try:
             with tempfile.TemporaryDirectory(prefix="img2diagram-api-") as temporary:
                 root = Path(temporary)
                 for index, upload in enumerate(files):
-                    content = await upload.read(max_file_bytes + 1)
-                    if len(content) > max_file_bytes:
+                    content = await upload.read(MAX_UPLOAD_FILE_BYTES + 1)
+                    if len(content) > MAX_UPLOAD_FILE_BYTES:
                         raise HTTPException(status_code=413, detail=f"File too large: {upload.filename}")
                     if not content:
                         raise HTTPException(status_code=400, detail=f"Empty upload: {upload.filename}")
                     total_bytes += len(content)
-                    if total_bytes > 60 * 1024 * 1024:
-                        raise HTTPException(status_code=413, detail="Combined upload exceeds 60 MiB")
+                    if total_bytes > MAX_UPLOAD_TOTAL_BYTES:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"Combined upload exceeds {MAX_UPLOAD_TOTAL_BYTES // (1024 * 1024)} MiB",
+                        )
                     suffix = Path(upload.filename or f"image-{index}.png").suffix or ".png"
                     path = root / f"image-{index}{suffix}"
                     path.write_bytes(content)

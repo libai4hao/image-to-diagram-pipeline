@@ -18,6 +18,9 @@
 - **同一张图一次运行被预检 4 次**：缓存键、提取器、请求构造各自重开图片。`_preflight_image()` 增加 `(path, size, mtime_ns)` 记忆表（上限 512），`_image_data_url()` 拿到 `expected_pixels` 后不再重复预检。
 - **0.7.0 的冻结字段成死代码**：`Node.canvas_color`/`Quadrant.palette_color`/`Edge.from_id`/`to_id` 定义了却没人读。两个内置渲染器迁移到类型化 `Graph`，直接读这些字段，不再走 mapping 取值。
 - **测试**：新增 `tests/test_review_fixes_r3.py`（18 条，覆盖上述除 F5/F10/F13 外的各项；F5 在 `test_review_fixes_r2.py`、F10 在 `test_architecture.py`、F13 由 golden 与渲染器迁移覆盖）。423 → 442，`ruff check` 与 `ruff format --check` 干净。
+- **思维导图同级 `order` 补齐会把分支静默排到最前**：显式序号常是 5、10 这类稀疏值，缺失 `order` 的节点按同级下标补（如 1）后，稳定排序把它挪到最前面且不告警。现在同级已有显式序号时补到该级最大序号之后，并告警「缺少 order，已接在本级最大序号之后」；同级完全没有显式序号时仍按下标（即输入顺序）补。
+- **HTTP 上传限额改为具名常量**：`convert` 端点里的 20 MiB / 60 MiB 内联字面量提为 `MAX_UPLOAD_FILE_BYTES` / `MAX_UPLOAD_TOTAL_BYTES`，与核心栅格预算（`imageutil.DEFAULT_RASTER_MAX_BYTES`，50 MiB）区分；总量超限文案由常量推导。
+- **测试**：新增 4 条（`test_architecture.py` 2 条覆盖补齐位置与稀疏序号下的渲染顺序，`test_batch_api.py` 2 条覆盖单文件 / 合计 413 与默认限额取值），442 → 446；`docs/API.md` 的 order 软约束描述同步改写。
 - 版本号 0.7.0 → 0.7.1。
 
 ## Unreleased - 0.7.x 代码复核补丁

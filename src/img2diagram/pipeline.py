@@ -300,9 +300,13 @@ def reconcile(
             for index, node in enumerate(group):
                 order = node.get("order")
                 if order is None:
-                    node["order"] = index
-                    seen.add(index)
-                elif order in seen:
+                    # 同级已有显式序号时接在最大序号之后：显式序号常是 5、10 这类稀疏值，
+                    # 直接拿下标补会把分支静默挪到最前面。同级尚无显式序号时，下标本身就是输入顺序。
+                    order = max(seen) + 1 if seen else index
+                    node["order"] = order
+                    if seen:
+                        warnings.append(f"节点 {node.get('id')} 缺少 order，已接在本级最大序号之后（{order}）")
+                if order in seen:
                     warnings.append(f"节点 {node.get('id')} 的 order 重复，已按输入顺序理解")
                 else:
                     seen.add(order)
