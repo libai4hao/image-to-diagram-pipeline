@@ -188,6 +188,8 @@ image-to-diagram-pipeline/
 │   └── mindmap-branches-15/   # 15 个一级分支的导图样例（纯 graph）
 ├── templates/
 │   ├── graph-template-matrix.json
+│   ├── graph-template-mindmap.json
+│   ├── graph-template-process.json
 │   └── graph-template-swot.json
 ├── docs/                     # Schema / API / Integration / Changelog
 ├── integrations/             # Python / Node / PowerShell / GitHub Actions 示例

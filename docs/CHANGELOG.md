@@ -21,6 +21,9 @@
 - **思维导图同级 `order` 补齐会把分支静默排到最前**：显式序号常是 5、10 这类稀疏值，缺失 `order` 的节点按同级下标补（如 1）后，稳定排序把它挪到最前面且不告警。现在同级已有显式序号时补到该级最大序号之后，并告警「缺少 order，已接在本级最大序号之后」；同级完全没有显式序号时仍按下标（即输入顺序）补。
 - **HTTP 上传限额改为具名常量**：`convert` 端点里的 20 MiB / 60 MiB 内联字面量提为 `MAX_UPLOAD_FILE_BYTES` / `MAX_UPLOAD_TOTAL_BYTES`，与核心栅格预算（`imageutil.DEFAULT_RASTER_MAX_BYTES`，50 MiB）区分；总量超限文案由常量推导。
 - **测试**：新增 4 条（`test_architecture.py` 2 条覆盖补齐位置与稀疏序号下的渲染顺序，`test_batch_api.py` 2 条覆盖单文件 / 合计 413 与默认限额取值），442 → 446；`docs/API.md` 的 order 软约束描述同步改写。
+- **`run(merge=...)` 的未知选项静默透传**：manifest 或 HTTP 客户端把 `offset` 写成 `offest`、把选项写成嵌套对象时，未知键原样传给 `merge_pair(**options)`，要么 `TypeError` 兜底成含糊的合并失败，要么被函数忽略。现在在付费调用前校验：未知键列出合法选项（集合从 `merge_pair` 签名推导，新增选项时校验不会漂移），`merge` 不是 mapping 直接报错；校验先于合并路径的内容寻址哈希，病态 `__repr__` 的键值不会再在哈希阶段逃逸出非 `InputError`。
+- **api.py 的临时目录残留**：`/convert` 的 `tempfile.TemporaryDirectory(prefix="img2diagram-api-")` 在进程被杀时留下空目录；`.gitignore` 增加 `img2diagram-api-*/`。
+- **测试**：新增 `tests/test_review_fixes_r4.py`（3 条：未知键在付费前拒绝、`merge` 必须是 mapping、已知选项仍通过），446 → 449；`docs/API.md` 的 merge 段同步补上未知键拒绝的说明。
 - 版本号 0.7.0 → 0.7.1。
 
 ## Unreleased - 0.7.x 代码复核补丁

@@ -232,7 +232,7 @@ CLI 的 `graph`、`images` 和 `output_dir` 路径默认必须解析在 Manifest
 }
 ```
 
-如果任务包含 `merge`，要求恰好两张图片；`offset` 可以省略，省略时用 OpenCV 自动对齐（需安装 `auto-stitch` 额外依赖），也可以显式给出。拼图拒绝覆盖任一输入文件，单图限制 50 MiB / 40MP，合并画布限制 80MP，输出采用临时文件加原子替换。
+如果任务包含 `merge`，要求恰好两张图片；`offset` 可以省略，省略时用 OpenCV 自动对齐（需安装 `auto-stitch` 额外依赖），也可以显式给出。`merge` 必须是 JSON 对象，未知键（如把 `offset` 误写成 `offest`）会在调用视觉模型之前直接报错并列出合法选项（`offset`、`prefer_second_from_y`、`clear_uncovered`、`crop_bottom`、`background`），不会静默忽略。拼图拒绝覆盖任一输入文件，单图限制 50 MiB / 40MP，合并画布限制 80MP，输出采用临时文件加原子替换。
 
 ```json
 "merge": { "offset": [52, 207], "prefer_second_from_y": 593, "clear_uncovered": true, "crop_bottom": 30 }

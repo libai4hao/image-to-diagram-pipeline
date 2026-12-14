@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import inspect
 import json
 import logging
 import math
@@ -38,6 +39,13 @@ from .merge import merge_pair
 from .model import Graph
 from .registry import DEFAULT_REGISTRY, RendererRegistry
 from .schema import DIRECTIONS, MATRIX_TYPES, GraphValidationError, is_directed, validate_graph
+
+# merge_pair 自身的关键字选项，从签名推导：新增选项时校验不会漂移。
+_MERGE_PAIR_OPTIONS = frozenset(inspect.signature(merge_pair).parameters) - {
+    "image_a",
+    "image_b",
+    "output",
+}
 
 SUPPORTED_KINDS = frozenset({"auto", "mindmap", "process", "graph", "matrix"})
 
@@ -820,11 +828,19 @@ class DiagramPipeline:
                 raise InputError("Screenshot merge currently requires exactly two images")
             if output_root is None:
                 raise InputError("output_dir is required when merge options are provided")
+            if not isinstance(merge, Mapping):
+                raise InputError("merge options must be a mapping, e.g. {'offset': [40, 120]}")
+            options = dict(merge)
+            unknown = sorted(str(key) for key in options if key not in _MERGE_PAIR_OPTIONS)
+            if unknown:
+                raise InputError(
+                    f"Unknown merge option(s): {', '.join(unknown)}. "
+                    f"Valid options: {', '.join(sorted(_MERGE_PAIR_OPTIONS))}"
+                )
             # Content-addressed name: two concurrent runs sharing one output_dir
             # cannot overwrite each other's merge input, and rerunning the same
             # screenshots reuses one file instead of leaving a new PNG per run.
-            merged_path = _merged_work_path(output_root, paths, merge)
-            options = dict(merge)
+            merged_path = _merged_work_path(output_root, paths, options)
             try:
                 merge_offset = merge_pair(paths[0], paths[1], merged_path, **options)
             except Exception as exc:

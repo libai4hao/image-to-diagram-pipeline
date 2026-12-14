@@ -11,6 +11,8 @@ outputs/tmp/
 
 # pip / pytest 在项目根目录留下的临时目录（TMPDIR 被指到 CWD 时产生）
 pytest-of-*/
+# api.py 的 tempfile.TemporaryDirectory(prefix="img2diagram-api-") 残留
+img2diagram-api-*/
 pip-install-*/
 pip-wheel-*/
 pip-ephem-wheel-cache-*/
