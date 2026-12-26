@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .fsutil import write_text_atomic
-from .pipeline import DiagramPipeline, load_graph
+from .pipeline import DiagramPipeline, load_graph, slugify
 
 _NAME_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 MAX_MANIFEST_BYTES = 8 * 1024 * 1024
@@ -94,16 +94,20 @@ def run_manifest(
             if "graph" in job:
                 if not isinstance(job["graph"], str):
                     raise BatchError("Job.graph must be a path string")
+                basename = job.get("basename")
                 graph_path = _resolve(manifest_file.parent, job["graph"], root)
                 graph = load_graph(graph_path)
                 result = engine.render(
                     graph,
                     formats=formats,
                     output_dir=output_dir,
-                    basename=job.get("basename"),
+                    basename=basename,
                     layout_options=layout_options,
                 )
-                saved_graph = output_dir / "graph.json"
+                graph_name = f"{slugify(basename)}.graph.json" if basename else "graph.json"
+                saved_graph = output_dir / graph_name
+                if saved_graph.exists():
+                    result.warnings.append(f"产物已覆盖：{saved_graph.name}")
                 write_text_atomic(saved_graph, json.dumps(graph, ensure_ascii=False, indent=2) + "\n")
                 result.graph_path = str(saved_graph.resolve())
             elif "images" in job:

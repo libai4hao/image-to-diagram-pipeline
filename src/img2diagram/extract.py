@@ -254,7 +254,7 @@ def _image_data_url(path: Path, *, expected_pixels: int | None = None) -> tuple[
         with Image.open(path) as image:
             image_format = image.format
             image.verify()
-    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+    except (UnidentifiedImageError, OSError, SyntaxError, IndexError, ValueError, Image.DecompressionBombError) as exc:
         raise ValueError(f"Input is not a supported readable raster image: {path}") from exc
     with Image.open(path) as image:
         # Orientation 1 (or no tag) and a small raster can go out byte-for-byte.

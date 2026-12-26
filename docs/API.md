@@ -60,7 +60,7 @@ artifacts = render_graph(graph, ("canvas", "mermaid"))
 
 `render_graph` 只生成内存字符串，不读写文件；适合 Web 后端、编辑器插件和自定义存储。
 
-落盘文件名是 `<slug>.<扩展名>`：`slug` 由 `title`（或显式 `basename`）清洗而来，超过 60 字符时截断并追加原值的 6 位哈希，因此长标题不会撞上 Windows/POSIX 的文件名上限，不同标题也不会静默落到同一文件。目标已存在时会覆盖，并在 `warnings` 里写明「产物已覆盖：<文件名>」。指定 `merge` 时，拼接图写在 `<output_dir>/_work/merged-<hash>.png`：按「输入文件大小/时间 + 拼接参数」内容寻址，同一组截图重复运行复用一份，目录只保留最近 5 份。
+落盘文件名是 `<slug>.<扩展名>`：`slug` 由 `title`（或显式 `basename`）清洗而来，超过 60 字符时截断并追加原值的 6 位哈希，因此长标题不会撞上 Windows/POSIX 的文件名上限，不同标题也不会静默落到同一文件。目标已存在时会覆盖，并在 `warnings` 里写明「产物已覆盖：<文件名>」。落盘的 graph 文件在未指定 `basename` 时名为 `graph.json`，指定 `basename` 时名为 `<slug>.graph.json`，覆盖已有 graph 文件同样会追加「产物已覆盖」告警。指定 `merge` 时，拼接图写在 `<output_dir>/_work/merged-<hash>.png`：按「输入文件大小/时间 + 拼接参数」内容寻址，同一组截图重复运行复用一份，目录只保留最近 5 份。
 
 ## 布局契约与选项（0.4.0 引入）
 

@@ -45,15 +45,16 @@ def _markdown_text(value: Any, *, single_line: bool = False) -> str:
 def _branch_text(node: Node | dict[str, Any], children: Mapping[str, Sequence[Node]]) -> str:
     lines = [f"# {_markdown_text(node['label'])}"]
 
-    def walk(parent_id: str, depth: int) -> None:
-        for child in children[parent_id]:
-            lines.append("  " * depth + f"- {_markdown_text(child['label'], single_line=True)}")
-            if child.get("description"):
-                note = _markdown_text(child["description"], single_line=True)
-                lines.append("  " * (depth + 1) + f"  - 备注：{note}")
-            walk(child["id"], depth + 1)
+    stack: list[tuple[Node, int]] = [(child, 0) for child in reversed(children[node["id"]])]
+    while stack:
+        child, depth = stack.pop()
+        lines.append("  " * depth + f"- {_markdown_text(child['label'], single_line=True)}")
+        if child.get("description"):
+            note = _markdown_text(child["description"], single_line=True)
+            lines.append("  " * (depth + 1) + f"  - 备注：{note}")
+        for grandchild in reversed(children[child["id"]]):
+            stack.append((grandchild, depth + 1))
 
-    walk(node["id"], 0)
     if node.get("description"):
         lines.extend(["", _markdown_text(node["description"])])
     return "\n".join(lines)

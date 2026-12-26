@@ -178,16 +178,16 @@ def render_mermaid(graph: Graph | Mapping[str, Any], *, warnings: list[str] | No
         root_label = _mindmap_root_label(graph.by_id[root].label)
         lines = ["```mermaid", "mindmap", f"  root(({root_label}))"]
 
-        def walk(parent_id: str, depth: int) -> None:
-            for node in children[parent_id]:
-                lines.append("  " * (depth + 1) + _mindmap_label(node.label))
-                if node.description and "description" not in CAPABILITIES["mindmap"]:
-                    # mindmap supports child nodes: keep the description as a
-                    # readable leaf instead of silently dropping it.
-                    lines.append("  " * (depth + 2) + _mindmap_label("备注：" + str(node.description)))
-                walk(node.id, depth + 1)
-
-        walk(root, 1)
+        stack = [(node, 1) for node in reversed(children[root])]
+        while stack:
+            node, depth = stack.pop()
+            lines.append("  " * (depth + 1) + _mindmap_label(node.label))
+            if node.description and "description" not in CAPABILITIES["mindmap"]:
+                # mindmap supports child nodes: keep the description as a
+                # readable leaf instead of silently dropping it.
+                lines.append("  " * (depth + 2) + _mindmap_label("备注：" + str(node.description)))
+            for child in reversed(children[node.id]):
+                stack.append((child, depth + 1))
         lines.append("```")
         return f"# {title}\n\n" + "\n".join(lines) + "\n"
 

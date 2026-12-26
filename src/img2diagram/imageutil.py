@@ -51,7 +51,10 @@ def preflight_raster(path: Path, *, max_bytes: int, max_pixels: int) -> int:
     try:
         with Image.open(path) as image:
             pixels = image.width * image.height
-    except (OSError, Image.DecompressionBombError) as exc:
+            # Header-only Image.open() lets truncated files pass; verify() here
+            # keeps bad input in the InputError/400 preflight contract.
+            image.verify()
+    except (OSError, SyntaxError, IndexError, ValueError, Image.DecompressionBombError) as exc:
         raise ValueError(f"Input is not a supported readable raster image: {path}") from exc
     if pixels > max_pixels:
         raise ValueError(f"Input image exceeds the {max_pixels} pixel budget: {path}")

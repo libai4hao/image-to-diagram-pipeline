@@ -384,6 +384,9 @@ def _assign_sides(
             counts[edges[index]["from"]][f] += 1
             counts[edges[index]["to"]][t] += 1
         for node in boxes:
+            # Only move into a side below limit: targets never exceed limit, so
+            # a single pass leaves every side at or below limit whenever capacity
+            # (4 * limit) suffices. Prefer adjacent sides, fall back to others.
             for side in SIDES:
                 while counts[node][side] > limit:
                     # move the last-assigned endpoint on this side
@@ -398,12 +401,18 @@ def _assign_sides(
                             break
                     if victim is None:
                         break
-                    index, role = victim
                     neighbours = (
                         SIDES[(SIDES.index(side) + 1) % 4],
                         SIDES[(SIDES.index(side) - 1) % 4],
                     )
-                    target_side = min(neighbours, key=lambda s: (counts[node][s], SIDES.index(s)))
+                    free = [s for s in SIDES if s != side and counts[node][s] < limit]
+                    if not free:
+                        break
+                    target_side = min(
+                        free,
+                        key=lambda s: (0 if s in neighbours else 1, counts[node][s], SIDES.index(s)),
+                    )
+                    index, role = victim
                     f, t = plans[index]
                     plans[index] = (target_side, t) if role == "from" else (f, target_side)
                     counts[node][side] -= 1

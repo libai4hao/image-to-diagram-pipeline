@@ -545,6 +545,10 @@ class VisionExtractor:
             raise ExtractionBusy(str(exc)) from exc
         except ExtractError as exc:
             raise ExtractionError(str(exc), status_code=exc.status, retryable=exc.retryable) from exc
+        except ValueError as exc:
+            # Image decoding/budget failures are caller input errors (HTTP 400),
+            # not upstream vision failures.
+            raise InputError(str(exc)) from exc
         except Exception as exc:
             if isinstance(exc, PipelineError):
                 raise
@@ -601,7 +605,7 @@ class CachingExtractor:
         model = self.config.model or os.getenv("OPENAI_MODEL")
         return cache_key(
             image_bytes,
-            kind=request.kind,
+            kind=request.kind.strip().lower(),
             title=request.title,
             model=model,
             direction=request.direction,
@@ -634,7 +638,18 @@ class CachingExtractor:
         return self._store(key, self.inner.extract(request))
 
     def _store(self, key: str, result: Extraction) -> Extraction:
-        self.cache.put(key, result.graph.to_dict())
+        try:
+            self.cache.put(key, result.graph.to_dict())
+        except OSError as exc:
+            # Cache writes are best-effort just like reads: a full or read-only
+            # cache directory must not discard a paid extraction or poison
+            # flight.error for concurrent waiters.
+            logger.warning("unable to write cache entry %s…: %s", key[:12], exc)
+            return Extraction(
+                result.graph,
+                [*result.warnings, f"缓存写入失败，结果未入缓存：{exc}"],
+                result.cached,
+            )
         return result
 
     def _read(self, key: str, request: ExtractRequest) -> Extraction | None:
@@ -647,7 +662,7 @@ class CachingExtractor:
             restored, warnings = reconcile(
                 graph,
                 title=request.title,
-                kind=request.kind,
+                kind=request.kind.strip().lower(),
                 direction=request.direction,
                 matrix_type=request.matrix_type,
             )
@@ -817,7 +832,7 @@ class DiagramPipeline:
         selected_formats = normalise_formats(formats, self.registry)
         layout_options = _layout_options(layout_options)
         paths = [Path(path) for path in images]
-        _validate_request(
+        kind = _validate_request(
             ExtractRequest(tuple(paths), title=title, kind=kind, direction=direction, matrix_type=matrix_type)
         )
         output_root = Path(output_dir) if output_dir is not None else None
@@ -869,7 +884,11 @@ class DiagramPipeline:
         result.merged_image = merged_image
         result.merge_offset = merge_offset
         if output_root is not None:
-            graph_path = save_graph(extraction.graph, output_root / "graph.json")
+            graph_name = f"{_slug(basename)}.graph.json" if basename else "graph.json"
+            graph_file = output_root / graph_name
+            if graph_file.exists():
+                result.warnings.append(f"产物已覆盖：{graph_file.name}")
+            graph_path = save_graph(extraction.graph, graph_file)
             result.graph_path = str(graph_path.resolve())
         return result
 

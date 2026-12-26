@@ -59,15 +59,14 @@ def _preset(index: int, total: int) -> tuple[int, int, int, int, str]:
 
 def _subtree_lines(node: dict[str, Any], children: dict[str, list[dict[str, Any]]]) -> list[str]:
     lines: list[str] = []
-
-    def walk(parent_id: str, depth: int) -> None:
-        for child in children[parent_id]:
-            lines.append("  " * depth + child["label"])
-            if child.get("description"):
-                lines.append("  " * (depth + 1) + "备注：" + child["description"])
-            walk(child["id"], depth + 1)
-
-    walk(node["id"], 0)
+    stack: list[tuple[dict[str, Any], int]] = [(child, 0) for child in reversed(children[node["id"]])]
+    while stack:
+        child, depth = stack.pop()
+        lines.append("  " * depth + child["label"])
+        if child.get("description"):
+            lines.append("  " * (depth + 1) + "备注：" + child["description"])
+        for grandchild in reversed(children[child["id"]]):
+            stack.append((grandchild, depth + 1))
     if node.get("description"):
         lines.append(node["description"])
     return lines
@@ -219,39 +218,54 @@ def _tree(
     width = options.mindmap_branch_width
     gutter = options.mindmap_gutter
     nodes_by_id = {n["id"]: n for n in graph["nodes"]}
+    widths = {nid: (root_box.w if nid == graph["root"] else width) for nid in independent}
     height: dict[str, int] = {}
+    root_measured = 0
     for nid in independent:
         node = nodes_by_id[nid]
         folded = "" if options.density == "node" else "\n".join(_subtree_lines(node, children))
-        height[nid] = measurer.card_size(node["label"], folded, width=width)[1]
+        measured = measurer.card_size(node["label"], folded, width=widths[nid])[1]
+        if nid == graph["root"]:
+            root_measured = measured
+            height[nid] = max(root_box.h, measured) if options.fit == "grow" else root_box.h
+        else:
+            height[nid] = measured
     kids = {nid: [c["id"] for c in children[nid] if c["id"] in independent] for nid in independent}
+    post_order: list[str] = []
+    stack = [graph["root"]]
+    while stack:
+        current = stack.pop()
+        post_order.append(current)
+        stack.extend(kids[current])
     block: dict[str, int] = {}
-
-    def block_height(nid: str) -> int:
-        if nid in block:
-            return block[nid]
+    for nid in reversed(post_order):
         if not kids[nid]:
             block[nid] = height[nid]
         else:
-            total = sum(block_height(c) for c in kids[nid]) + gutter * (len(kids[nid]) - 1)
-            block[nid] = max(height[nid], total)
-        return block[nid]
+            block[nid] = max(height[nid], sum(block[c] for c in kids[nid]) + gutter * (len(kids[nid]) - 1))
 
     boxes: dict[str, Box] = {}
     plans: list[EdgePlan] = []
-
-    def place(nid: str, d: int, top: float) -> None:
-        bh = block_height(nid)
-        y = top + (bh - height[nid]) / 2
-        boxes[nid] = Box(root_box.x + d * (width + options.mindmap_hgap), int(y), width, height[nid])
-        cursor = top
-        for child in kids[nid]:
-            plans.append(EdgePlan(len(plans), "right", "left", from_id=nid, to_id=child))
-            place(child, d + 1, cursor)
-            cursor += block_height(child) + gutter
-
-    place(graph["root"], 0, root_box.y)
+    column_step = max(width, root_box.w) + options.mindmap_hgap
+    # Frames of [node_id, depth, cursor_top, child_index]; iterative to avoid RecursionError.
+    frames: list[list[Any]] = [[graph["root"], 0, root_box.y, 0]]
+    while frames:
+        frame = frames[-1]
+        nid, d, cursor, child_index = frame
+        if child_index == 0:
+            y = cursor + (block[nid] - height[nid]) / 2
+            boxes[nid] = Box(root_box.x + d * column_step, int(y), widths[nid], height[nid])
+        if child_index >= len(kids[nid]):
+            frames.pop()
+            continue
+        child = kids[nid][child_index]
+        frame[2] = cursor + block[child] + gutter
+        frame[3] = child_index + 1
+        plans.append(EdgePlan(len(plans), "right", "left", from_id=nid, to_id=child))
+        frames.append([child, d + 1, cursor, 0])
     warnings: list[str] = []
+    if options.fit == "strict" and root_measured > root_box.h:
+        warnings.append(f"根节点 {graph['root']} 的文本可能超出 strict 固定高度")
     ignored = [
         node["id"]
         for node in graph["nodes"]
