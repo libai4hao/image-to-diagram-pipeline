@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from ..cards import card_lines, measure_text
 from ..schema import child_map, int_field
 from .contract import Box, DiagramLayout, EdgePlan, LayoutOptions, bounding_box, facing_sides
 from .measure import HeuristicMeasurer, TextMeasurer
@@ -55,34 +56,6 @@ def _preset(index: int, total: int) -> tuple[int, int, int, int, str]:
         300,
         "right",
     )
-
-
-def _subtree_lines(
-    node: dict[str, Any], children: dict[str, list[dict[str, Any]]], stop_ids: set[str] | frozenset[str] = frozenset()
-) -> list[str]:
-    """Descendant lines; subtrees rooted at ``stop_ids`` are skipped.
-
-    In hybrid mode the independent nodes have cards of their own, so folding
-    them into an ancestor too would show the same node twice. Every node
-    therefore belongs to exactly one card: a node at ``hybrid_depth`` folds all
-    of its descendants, shallower nodes only fold what has no card of its own
-    (for depth < hybrid_depth that is just their own description).
-    """
-    lines: list[str] = []
-    stack: list[tuple[dict[str, Any], int]] = [
-        (child, 0) for child in reversed(children[node["id"]]) if child["id"] not in stop_ids
-    ]
-    while stack:
-        child, depth = stack.pop()
-        lines.append("  " * depth + child["label"])
-        if child.get("description"):
-            lines.append("  " * (depth + 1) + "备注：" + child["description"])
-        for grandchild in reversed(children[child["id"]]):
-            if grandchild["id"] not in stop_ids:
-                stack.append((grandchild, depth + 1))
-    if node.get("description"):
-        lines.append(node["description"])
-    return lines
 
 
 def _root_box(graph: dict[str, Any]) -> Box:
@@ -126,7 +99,9 @@ def _compass(
         dx, dy, w, h, side = _preset(index, len(branches))
         width = int_field(branch, "width", w)
         height = int_field(branch, "height", h)
-        needed = measurer.card_size(branch["label"], "\n".join(_subtree_lines(branch, children)), width=width)[1]
+        needed = measurer.card_size(
+            branch["label"], measure_text(card_lines(branch, children, mode="branch")), width=width
+        )[1]
         if options.fit == "grow":
             height = max(height, needed)
         elif needed > height:
@@ -165,7 +140,10 @@ def _balanced(
 ) -> DiagramLayout:
     width = options.mindmap_branch_width
     gutter = options.mindmap_gutter
-    heights = [measurer.card_size(b["label"], "\n".join(_subtree_lines(b, children)), width=width)[1] for b in branches]
+    heights = [
+        measurer.card_size(b["label"], measure_text(card_lines(b, children, mode="branch")), width=width)[1]
+        for b in branches
+    ]
     left: list[int] = []
     right: list[int] = []
     lh = rh = 0
@@ -236,13 +214,11 @@ def _tree(
     root_measured = 0
     for nid in independent:
         node = nodes_by_id[nid]
-        # 根卡片只渲染标题；hybrid 下独立成卡的子节点不再重复折叠进祖先卡片。
-        if options.density == "node" or nid == graph["root"]:
-            folded = ""
-        else:
-            stop_ids = independent if options.density == "hybrid" else frozenset()
-            folded = "\n".join(_subtree_lines(node, children, stop_ids))
-        measured = measurer.card_size(node["label"], folded, width=widths[nid])[1]
+        # 根卡片只渲染标题；其余卡片与 Canvas 渲染共用同一份卡片内容构造器
+        # （hybrid 下独立成卡的子节点不再重复折叠进祖先卡片）。
+        mode = "title" if nid == graph["root"] else options.density
+        body = measure_text(card_lines(node, children, mode=mode, independent_ids=independent))
+        measured = measurer.card_size(node["label"], body, width=widths[nid])[1]
         if nid == graph["root"]:
             root_measured = measured
             height[nid] = max(root_box.h, measured) if options.fit == "grow" else root_box.h

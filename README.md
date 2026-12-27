@@ -167,6 +167,7 @@ image-to-diagram-pipeline/
 │   ├── __main__.py            # python -m img2diagram 入口
 │   ├── schema.py              # graph.json 校验、层级处理与图层警告
 │   ├── model.py               # 校验后的冻结 Graph/Node/Edge/Quadrant 类型视图
+│   ├── cards.py               # 卡片内容单一构造器（布局量高与 Canvas 渲染共用）
 │   ├── layout/                # 布局契约与规划器（分层 / 网格 / 罗盘 / 象限）
 │   ├── merge.py               # 手动偏移拼图、可选 ORB 自动对齐
 │   ├── extract.py             # OpenAI-compatible 视觉模型提取
@@ -266,7 +267,7 @@ print(result.graph_path, result.output_paths)
 
 ### 安装卡在构建阶段时
 
-如果 `pip install -e .` 长时间停在 setuptools 构建（CPU 占用升高、迟迟不返回），改用非 editable 安装：`pip install .`，或从远端固定版本 `pip install "image-to-diagram-pipeline[extract] @ git+https://github.com/libai4hao/image-to-diagram-pipeline.git@v0.7.2"`。editable 安装只是开发期便利，运行时不需要。
+如果 `pip install -e .` 长时间停在 setuptools 构建（CPU 占用升高、迟迟不返回），改用非 editable 安装：`pip install .`，或从远端固定版本 `pip install "image-to-diagram-pipeline[extract] @ git+https://github.com/libai4hao/image-to-diagram-pipeline.git@v0.7.3"`。editable 安装只是开发期便利，运行时不需要。
 
 ### 批量接入
 

@@ -223,10 +223,21 @@ def create_app(
         formats: str = Form(default="canvas,mermaid"),
         direction: str | None = Form(default=None),
         matrix_type: str | None = Form(default=None),
+        include_coordinates: str | None = Form(default=None),
         layout: str | None = Form(default=None),
     ) -> dict[str, Any]:
         if not files:
             raise HTTPException(status_code=400, detail="At least one image file is required")
+        if include_coordinates is None or not include_coordinates.strip():
+            want_coordinates = False
+        else:
+            flag = include_coordinates.strip().lower()
+            if flag in {"1", "true", "yes", "on"}:
+                want_coordinates = True
+            elif flag in {"0", "false", "no", "off"}:
+                want_coordinates = False
+            else:
+                raise HTTPException(status_code=400, detail="include_coordinates must be a boolean")
         if len(files) > MAX_IMAGES:
             raise HTTPException(status_code=400, detail=f"At most {MAX_IMAGES} images per request")
         raw_formats = [item.strip() for item in formats.split(",") if item.strip()]
@@ -271,6 +282,7 @@ def create_app(
                         kind=kind,
                         direction=direction,
                         matrix_type=matrix_type,
+                        include_coordinates=want_coordinates,
                         # 非阻塞准入：满员立刻 503，不占着线程池线程排 30 秒队
                         slot_wait=0,
                         # 仅在服务端启用缓存（serve --cache / cache=...）时生效

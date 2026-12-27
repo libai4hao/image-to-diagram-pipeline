@@ -422,9 +422,10 @@ def _check_plan_matches(plan: DiagramLayout, graph: Mapping[str, Any]) -> None:
 class ExtractRequest:
     """One extraction: the images plus every intent the caller pinned down.
 
-    ``images``/``title``/``kind``/``direction``/``matrix_type`` are the cache-key
-    material, so adding a semantic field here means a new key. ``force_refresh``
-    and ``slot_wait`` are control fields and stay out of the key.
+    ``images``/``title``/``kind``/``direction``/``matrix_type``/
+    ``include_coordinates`` are the cache-key material, so adding a semantic
+    field here means a new key. ``force_refresh`` and ``slot_wait`` are control
+    fields and stay out of the key.
     """
 
     images: tuple[Path, ...]
@@ -432,6 +433,7 @@ class ExtractRequest:
     kind: str = "auto"
     direction: str | None = None
     matrix_type: str | None = None
+    include_coordinates: bool = False
     force_refresh: bool = False
     slot_wait: float | None = None
 
@@ -488,6 +490,8 @@ def _validate_request(request: ExtractRequest) -> str:
         raise InputError(f"direction must be one of: {', '.join(sorted(DIRECTIONS))}")
     if request.matrix_type is not None and request.matrix_type not in MATRIX_TYPES:
         raise InputError(f"matrix_type must be one of: {', '.join(sorted(MATRIX_TYPES))}")
+    if not isinstance(request.include_coordinates, bool):
+        raise InputError("include_coordinates must be a boolean")
     missing = [str(path) for path in request.images if not path.is_file()]
     if missing:
         raise InputError("Input image(s) do not exist: " + ", ".join(missing))
@@ -538,6 +542,7 @@ class VisionExtractor:
                 verify_tls=self.config.verify_tls,
                 limiter=self.limiter,
                 wait=request.slot_wait,
+                include_coordinates=request.include_coordinates,
             )
         except ExtractTimeout as exc:
             raise ExtractionTimeout(str(exc), status_code=exc.status) from exc
@@ -610,6 +615,7 @@ class CachingExtractor:
             model=model,
             direction=request.direction,
             matrix_type=request.matrix_type,
+            include_coordinates=request.include_coordinates,
             base_url=base_url,
             prompt_hash=self._fingerprint(),
         )
@@ -712,6 +718,18 @@ class DiagramPipeline:
             CachingExtractor(self.extractor, cache, config=self.config) if cache is not None else None
         )
 
+    def _extract_request(self, request: ExtractRequest, *, use_cache: bool) -> Extraction:
+        """The single extraction entrance shared by run(), extract() and HTTP/batch.
+
+        ``use_cache=False`` always goes straight to the wrapped extractor;
+        ``use_cache=True`` routes through the cache/single-flight decorator when
+        the pipeline was built with ``cache=`` (a request's ``force_refresh``
+        still skips the read and refreshes the stored entry).
+        """
+        _validate_request(request)
+        extractor = self._caching if use_cache and self._caching is not None else self.extractor
+        return extractor.extract(request)
+
     def extract(
         self,
         images: Sequence[str | Path],
@@ -720,6 +738,8 @@ class DiagramPipeline:
         kind: str = "auto",
         direction: str | None = None,
         matrix_type: str | None = None,
+        include_coordinates: bool = False,
+        force_refresh: bool = False,
         warnings: list[str] | None = None,
         slot_wait: float | None = None,
         use_cache: bool = False,
@@ -735,6 +755,8 @@ class DiagramPipeline:
         ``use_cache=True`` routes through the cache/single-flight wrapper when
         the pipeline was built with ``cache=`` (the HTTP adapter opts in when
         the cache is enabled); the default keeps the documented bypass.
+        ``include_coordinates`` opts the vision prompt into emitting estimated
+        pixel coordinates (default off).
         """
         request = ExtractRequest(
             tuple(Path(path) for path in images),
@@ -742,11 +764,11 @@ class DiagramPipeline:
             kind=kind,
             direction=direction,
             matrix_type=matrix_type,
+            include_coordinates=include_coordinates,
+            force_refresh=force_refresh,
             slot_wait=slot_wait,
         )
-        _validate_request(request)
-        extractor = self._caching if use_cache and self._caching is not None else self.extractor
-        extraction = extractor.extract(request)
+        extraction = self._extract_request(request, use_cache=use_cache)
         if warnings is not None:
             warnings.extend(extraction.warnings)
         return extraction.graph
@@ -824,6 +846,7 @@ class DiagramPipeline:
         merge: Mapping[str, Any] | None = None,
         direction: str | None = None,
         matrix_type: str | None = None,
+        include_coordinates: bool = False,
         force_refresh: bool = False,
         layout_options: LayoutOptions | Mapping[str, Any] | None = None,
     ) -> PipelineResult:
@@ -831,14 +854,22 @@ class DiagramPipeline:
 
         `merge` accepts the arguments of :func:`merge_pair` except image paths
         and output path, for example ``{"offset": (40, 120)}``. ``layout_options``
-        may be the object or its JSON form.
+        may be the object or its JSON form. ``include_coordinates`` opts the
+        vision prompt into model-estimated node coordinates (default off).
         """
         # Validate the cheap, synchronous options before any paid model call.
         selected_formats = normalise_formats(formats, self.registry)
         layout_options = _layout_options(layout_options)
         paths = [Path(path) for path in images]
         kind = _validate_request(
-            ExtractRequest(tuple(paths), title=title, kind=kind, direction=direction, matrix_type=matrix_type)
+            ExtractRequest(
+                tuple(paths),
+                title=title,
+                kind=kind,
+                direction=direction,
+                matrix_type=matrix_type,
+                include_coordinates=include_coordinates,
+            )
         )
         output_root = Path(output_dir) if output_dir is not None else None
         merged_image: str | None = None
@@ -875,9 +906,10 @@ class DiagramPipeline:
             kind=kind,
             direction=direction,
             matrix_type=matrix_type,
+            include_coordinates=include_coordinates,
             force_refresh=force_refresh,
         )
-        extraction = (self._caching or self.extractor).extract(request)
+        extraction = self._extract_request(request, use_cache=True)
         result = self.render(
             extraction.graph,
             formats=selected_formats,

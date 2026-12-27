@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased - 0.7.3 第二轮复核修复
+
+按第二轮外部评审复核后按推荐顺序落地：批处理目录撞车缺口、`finish_reason` 截断防重复付费、批处理续跑与退避重试、缓存下沉到统一提取入口、布局与渲染共用卡片内容构造器，以及模型坐标提取改为可选（默认关闭）。
+
+- **批处理并发目录冲突漏检**：`--workers` 的目录冲突检查此前只比较 Manifest 里显式写的 `output_dir` 字符串，任务显式指向另一个任务的默认 `build/<id>`，或同一目录分别写成相对/绝对路径时会漏检并互相覆盖。现在所有任务（含默认值）的最终输出目录都按 Manifest 所在目录解析成绝对路径并规范化大小写后再比较，撞车一律退回串行。
+- **`finish_reason` 检查**：上游返回 `finish_reason=length`（撞到 `MAX_TOKENS=8192`）时，以前把截断的 JSON 当成「解析失败」，用更严格提示词再付费重试一次且大概率再次截断。现在直接抛出不可重试的 `ExtractionError`，提示输出超长、请拆图或减少内容；`finish_reason=content_filter` 同样直接失败。
+- **批处理增量报告、续跑与退避重试**：报告每完成一个任务就原子落盘（`complete: false`），结束时写 `complete: true`；`--resume` 复用同 id、同任务定义哈希且产物仍存在的成功条目（标记 `resumed: true`），变更过的任务或产物缺失的任务重新执行，报告不属于当前 Manifest 直接报错；`--retries N`（默认 2）只对 `retryable=True` 的 429/5xx/超时/网络错误做指数退避重试（上限 30s，带抖动，`attempts` 记入报告），输入错误、解析失败、输出超长不重试。
+- **缓存下沉到统一提取入口**：`DiagramPipeline._extract_request()` 统一校验并选择是否经过缓存，`run()`、Python `extract()`、CLI `run`/`extract`/`batch`、HTTP `/convert` 与 `run_manifest` 不再各走各的路径。CLI `extract` 现在与 `run` 一样默认使用本地 `DirCache`，支持 `--no-cache` / `--force-refresh`；`batch` 已默认启用缓存的说明保留。`include_coordinates` 计入请求与缓存键（缓存键版本 2 → 3）。
+- **布局与渲染共用卡片内容构造器**：新增 `cards.py`（`card_lines` / `measure_text` / `markdown_lines`），`compass.py` 的文本量高度与 `render_canvas.py` 的 Markdown 输出都由同一份卡片行生成，避免「布局量一套、渲染画另一套」再次漂移；同时 `density=node` 布局现在会计入节点自身 description，与渲染一致。
+- **模型坐标提取改为可选**：提示词默认不再要求 `x/y/width/height`，schema 也不再列出坐标字段，缩短输出并避免模型估计坐标把 process/graph 带进手动布局；模型多给的坐标会被剥离。需要还原原图位置时用 `--include-coordinates`（CLI）、`include_coordinates`（Python/manifest/job/HTTP 表单）显式开启。提示词模板默认变化使旧抽取缓存整体失效一次（一次性重新付费提取）。
+- **文档与门禁**：`README.md` 项目树补 `cards.py`；`docs/API.md` 同步坐标开关、截断报错、`extract` 缓存、批处理 `--resume`/`--retries`/增量报告/绝对路径冲突检测与统一提取入口。
+- **测试**：新增 `tests/test_review_fixes_r7.py`（22 条：目录绝对路径撞车与串行回退、`finish_reason=length`/`content_filter` 单次调用不重试、坐标默认剥离与显式保留、缓存键与统一提取入口、`density=node` 布局渲染一致、批处理增量报告/续跑/任务变更与产物缺失重跑/跨 Manifest 拒绝、可重试退避与不可重试不重试、CLI `extract` 缓存与 `--include-coordinates`、HTTP 表单解析）；486 → 508，`ruff check` 与 `ruff format --check` 干净。版本号 0.7.2 → 0.7.3。
+- **已知限制（本轮未改，按评估暂缓）**：`requests.Session` 线程局部复用、pinned 布局空间索引、超深导图重复文本测量缓存、按图类型收拢 `kind` 分支、拆分 `extract.py`、超长截图按高度切片。`MAX_EDGE=2048` 对超长截图宽度的压缩仍影响识别质量。
+
 ## Unreleased - 0.7.2 性能优化与批处理并发
 
 落地外部评审的 `perf-0.7.1.patch`（本地处理热点的实测优化），复核后补齐批处理缓存、HTTP 缓存开关、图规模上限与 `hybrid_depth >= 2` 的重复展示问题，回归基线 486 条。

@@ -112,7 +112,7 @@ def test_small_untagged_image_is_still_sent_byte_for_byte(tmp_path):
 
 def test_fingerprint_changes_when_user_instruction_or_limits_change(monkeypatch):
     base = ex.extraction_fingerprint()
-    monkeypatch.setattr(ex, "_build_instruction", lambda kind, title: "a different prompt")
+    monkeypatch.setattr(ex, "_build_instruction", lambda kind, title, include_coordinates=False: "a different prompt")
     assert ex.extraction_fingerprint() != base
     monkeypatch.undo()
     monkeypatch.setattr(ex, "MAX_EDGE", ex.MAX_EDGE + 1)
@@ -145,7 +145,7 @@ def test_changing_the_extraction_prompt_invalidates_stored_graphs(tmp_path, monk
     pipe.run([image], output_dir=tmp_path / "out")
     pipe.run([image], output_dir=tmp_path / "out")
     assert len(calls) == 1  # identical request is served from the cache
-    monkeypatch.setattr(ex, "_build_instruction", lambda kind, title: "rewritten prompt")
+    monkeypatch.setattr(ex, "_build_instruction", lambda kind, title, include_coordinates=False: "rewritten prompt")
     pipe.run([image], output_dir=tmp_path / "out")
     assert len(calls) == 2  # new prompt -> new key -> one more paid call
     assert len(cache.data) == 2

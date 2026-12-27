@@ -24,7 +24,7 @@ python -m pip install "image-to-diagram-pipeline[extract]"
 从 Git 仓库安装（将组织和仓库地址替换为实际地址）：
 
 ```powershell
-python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.7.2"
+python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.7.3"
 ```
 
 也可以使用 Git submodule，将本仓库固定到某个 tag 或 commit，再执行 `pip install -e ./vendor/image-to-diagram-pipeline`。
@@ -135,7 +135,7 @@ Canvas 节点是纯文本卡片，JSON Canvas 没有形状概念，因此 `shape
 
 - 硬约束：`kind`、`matrix_type` 不一致直接报错（不静默改类型，也不额外付费重试）。
 - 软约束：`title` 用户显式给出时覆盖模型结果并告警「标题已按请求覆盖」；`direction` 请求指定则覆盖，与原值不同时告警「方向已按请求覆盖：LR → TB」；mindmap 同级 `order` 缺失时，同级已有显式序号则接在该级最大序号之后并告警「缺少 order，已接在本级最大序号之后」，同级没有显式序号则按输入顺序（下标）补齐；`order` 重复时告警「已按输入顺序理解」。
-- 仅 JSON 解析失败沿用一次更严格提示词的重试，其余情况不重试。
+- 仅 JSON 解析失败沿用一次更严格提示词的重试，其余情况不重试。上游返回 `finish_reason=length`（撞到 `max_tokens` 上限）时直接报「输出超长、请拆图或减少内容」，不再把截断的 JSON 当成解析失败再付费重试一次；`finish_reason=content_filter` 同样直接失败。
 
 ## 提取接缝（Extractor）
 
@@ -156,7 +156,7 @@ class FixtureExtractor:
 result = DiagramPipeline(extractor=FixtureExtractor()).run(["diagram.png"], output_dir="build")
 ```
 
-契约：`extract()` 返回的 graph 必须已经满足请求（reconcile 过、可校验）；`Extraction` 在构造时把它校验并转成 `Graph`，所以返回原始 dict 也可以，下游只负责布局与渲染。`DiagramPipeline(config, cache=..., extractor=...)` 时缓存包在注入的实现外面，键由图片字节、请求意图、实际生效的端点/模型和抽取指纹共同决定；`pipeline.extract()` 默认直连底层实现、不读缓存；显式传 `use_cache=True` 且 pipeline 配置了 `cache=` 时改走缓存/single-flight（HTTP `/convert` 仅在服务端启用缓存时走这条路径）。
+契约：`extract()` 返回的 graph 必须已经满足请求（reconcile 过、可校验）；`Extraction` 在构造时把它校验并转成 `Graph`，所以返回原始 dict 也可以，下游只负责布局与渲染。`DiagramPipeline(config, cache=..., extractor=...)` 时缓存包在注入的实现外面，键由图片字节、请求意图（含 `include_coordinates`）、实际生效的端点/模型和抽取指纹共同决定；`pipeline.extract()` 默认直连底层实现、不读缓存；显式传 `use_cache=True` 且 pipeline 配置了 `cache=` 时改走缓存/single-flight（CLI、`run()`、批处理与启用缓存的服务端 HTTP `/convert` 都走同一条统一提取入口）。`include_coordinates`（默认 `False`）控制是否让视觉模型估节点坐标：默认不要求坐标，模型若仍输出 `x/y/width/height` 会被剥离，布局按结构自动计算；只有需要还原原图位置时才显式开启。该参数计入缓存键与抽取指纹，提示词默认变化会使旧抽取缓存整体失效一次。
 
 迁移提示：0.6 起 `run()` 通过 `Extractor` 而不是 `DiagramPipeline.extract()` 取图，子类若重写了 `extract()` 请改用 `extractor=` 注入，否则 `run()` 不会走那段逻辑。
 
@@ -175,7 +175,7 @@ config, provenance = PipelineConfig.from_sources(
 
 配置文件支持 TOML（Python 3.10 需 `tomli`，已作条件依赖）或 JSON；文件中不存明文密钥，只用 `api_key_env` 指向环境变量名。CLI 提供 `--config / --base-url / --model / --timeout / --no-verify-tls / --show-config`，`--show-config` 打印各项取值来源（密钥脱敏）。
 
-缓存只存通过校验的 graph JSON，键为 sha256(带长度边界的图片字节 + 规范化参数)，参数包含抽取指纹（`extraction_fingerprint()`：system prompt、用户侧指令模板、`MAX_EDGE`/`MAX_TOKENS` 一起哈希）、`kind`、`title`、`direction`、`matrix_type` 以及实际生效的端点和模型，因此改动提示词、图像上限或请求约束都不会命中旧结果；命中时先重新校验，坏条目按未命中处理并被新结果覆盖。渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 Windows 下为 `%LOCALAPPDATA%\img2diagram\Cache`、其他平台为 `$XDG_CACHE_HOME/img2diagram`（未设置时为 `~/.cache/img2diagram`），可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 与 `batch` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存，`img2diagram serve --cache`（等价于 `IMG2DIAGRAM_HTTP_CACHE=1`）或 `create_app(cache=DirCache(...))` 才开启，按上传图片字节寻址。改预处理（例如大图缩放后的 JPEG 编码）不会改变缓存键：旧缓存条目仍按原始图片字节命中，只有拼图产物字节变化会让对应 `merge` 任务失效一次。长期运行的机器不会让缓存无限增长：写入时先删过期条目（`IMG2DIAGRAM_CACHE_TTL`，默认 30 天），再按最旧优先淘汰到 `IMG2DIAGRAM_CACHE_MAX_ENTRIES`（默认 512）以内，两项都设 0 表示不限制；清理只针对缓存根目录下的 `*.json`，读命中不走目录扫描。同一进程内，同键并发请求由 `CachingExtractor` 合并成一次上游调用，其余请求等锁后直接读缓存；失败也会在这批请求间共享同一个异常，避免上游故障时变成 N 倍计费（需要重试请重新发起调用）。锁表只淘汰空闲锁，不会移除仍在使用的锁。
+缓存只存通过校验的 graph JSON，键为 sha256(带长度边界的图片字节 + 规范化参数)，参数包含抽取指纹（`extraction_fingerprint()`：system prompt、用户侧指令模板、`MAX_EDGE`/`MAX_TOKENS` 一起哈希）、`kind`、`title`、`direction`、`matrix_type`、`include_coordinates` 以及实际生效的端点和模型，因此改动提示词、图像上限或请求约束都不会命中旧结果；命中时先重新校验，坏条目按未命中处理并被新结果覆盖。渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 Windows 下为 `%LOCALAPPDATA%\img2diagram\Cache`、其他平台为 `$XDG_CACHE_HOME/img2diagram`（未设置时为 `~/.cache/img2diagram`），可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run`、`extract` 与 `batch` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存，`img2diagram serve --cache`（等价于 `IMG2DIAGRAM_HTTP_CACHE=1`）或 `create_app(cache=DirCache(...))` 才开启，按上传图片字节寻址。改预处理（例如大图缩放后的 JPEG 编码）不会改变缓存键：旧缓存条目仍按原始图片字节命中，只有拼图产物字节变化会让对应 `merge` 任务失效一次。长期运行的机器不会让缓存无限增长：写入时先删过期条目（`IMG2DIAGRAM_CACHE_TTL`，默认 30 天），再按最旧优先淘汰到 `IMG2DIAGRAM_CACHE_MAX_ENTRIES`（默认 512）以内，两项都设 0 表示不限制；清理只针对缓存根目录下的 `*.json`，读命中不走目录扫描。同一进程内，同键并发请求由 `CachingExtractor` 合并成一次上游调用，其余请求等锁后直接读缓存；失败也会在这批请求间共享同一个异常，避免上游故障时变成 N 倍计费（需要重试请重新发起调用）。锁表只淘汰空闲锁，不会移除仍在使用的锁。
 
 并发护栏由 `UpstreamLimiter` 承担：同时上游调用数（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2）、排队上限（`IMG2DIAGRAM_QUEUE_TIMEOUT`，默认 30s）。limiter 是显式对象，`UpstreamLimiter(limit, queue_timeout)` 可自建，`VisionExtractor(config, limiter=...)` 可注入，因此同进程里两个 pipeline 可以有不同上限，测试也不必和全局状态打交道；省略时用 `UpstreamLimiter.from_env()`，并在**构造时**（而不是导入时）读环境变量。`slot(wait=0)` 非阻塞，满员立刻抛 `ExtractBusy`；HTTP `/convert` 正是用它做准入，饱和时直接 503 + `Retry-After`，不再占着线程池线程排队。单次请求最多 4 张图、单文件不超过 50 MiB、总像素上限 40MP、长边超过 2048 先缩放再发送、上游 `max_tokens` 上限 8192、响应体不超过 4 MiB。所有重试共享同一个超时截止时间。
 
@@ -196,19 +196,21 @@ if ($LASTEXITCODE -ne 0) { throw "Diagram rendering failed" }
 img2diagram render .\docs\diagrams\graph.json --layout '{"density": "node"}' --output-dir .\build\diagrams
 ```
 
-`run` / `extract` 还接受 `--direction LR|RL|TB|BT` 和 `--matrix-type generic|swot`，与 HTTP 表单字段同名同义。
+`run` / `extract` 还接受 `--direction LR|RL|TB|BT`、`--matrix-type generic|swot` 和 `--include-coordinates`（默认关闭，仅需还原原图位置时显式开启），与 HTTP 表单字段同名同义。`extract` 与 `run` 一样默认使用本地缓存，支持 `--no-cache` 和 `--force-refresh`。
 
 ## 批处理 Manifest
 
 `img2diagram batch examples/workflow-manifest.json --root .` 可在一个现有构建任务中渲染多个已有 graph JSON。Manifest 中的相对路径以 Manifest 所在目录为基准；单个任务可指定 `graph`（只渲染）或 `images`（视觉提取并渲染）。失败默认停止；添加 `--continue-on-error` 可继续其他任务并在报告里列出错误。
 
-`images` 任务默认启用与 `run` 相同的本地缓存（目录由 `IMG2DIAGRAM_CACHE_DIR` 决定），加 `--no-cache` 关闭；任务内 `force_refresh: true` 仍表示强制重新提取。`--workers N`（默认 1）让多个任务并发执行，实际线程数不超过上游并发名额（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2）；自定义 `extractor` 没有 limiter 时不设上限。并发时结果仍按 Manifest 顺序写入报告；任一任务失败且未加 `--continue-on-error` 时不再提交新任务，已在执行的任务跑完后记入报告，其余计入 `skipped`。任务数、节点/边规模与单任务输出目录见下方上限说明；两个任务的最终输出目录相同（包括显式 `output_dir` 与另一个任务的默认 `build/<id>` 撞车）时自动退回串行，避免并发互踩产物。
+`images` 任务默认启用与 `run` 相同的本地缓存（目录由 `IMG2DIAGRAM_CACHE_DIR` 决定），加 `--no-cache` 关闭；任务内 `force_refresh: true` 仍表示强制重新提取。`--workers N`（默认 1）让多个任务并发执行，实际线程数不超过上游并发名额（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2）；自定义 `extractor` 没有 limiter 时不设上限。并发时结果仍按 Manifest 顺序写入报告；任一任务失败且未加 `--continue-on-error` 时不再提交新任务，已在执行的任务跑完后记入报告，其余计入 `skipped`。任务数、节点/边规模与单任务输出目录见下方上限说明；两个任务的最终输出目录相同（包括显式 `output_dir` 与另一个任务的默认 `build/<id>` 撞车，以及相对路径与绝对路径写法指向同一目录）时，会先把所有任务的最终目录按 Manifest 所在目录解析成绝对路径再比较，相同则自动退回串行，避免并发互踩产物。
+
+批处理报告默认写到 Manifest 同目录的 `batch-report.json`（`--report` 可覆盖），每完成一个任务就原子落盘一次（`complete: false`），全部结束后再写最终版（`complete: true`），中途中断也能看到已完成任务与产物路径。加 `--resume` 时读取已有报告，对 `id` 相同、任务定义哈希（`job_hash`）一致且产物文件仍存在的 `success` 条目直接复用（条目标记 `resumed: true`），其余任务才重新执行；报告不属于当前 Manifest 会直接报错。每个任务对可重试错误（429/5xx/超时/网络中断，即异常的 `retryable=True`）按 `--retries N` 做指数退避重试（默认 2 次，上限 30 秒，带少量抖动），输入错误、解析失败、输出超长等确定性错误不重试；报告中每个任务记录 `attempts`。`run_manifest(..., report_path=..., resume=True, max_retries=..., retry_backoff=...)` 提供同一能力（Python API 默认 `max_retries=0`，CLI 默认 2）。
 
 CLI 的 `graph`、`images` 和 `output_dir` 路径默认必须解析在 Manifest 所在目录内，拒绝 `../` 和目录外绝对路径；可信 Manifest 可用 `--root <目录>` 显式扩大允许范围。Python API 对应参数是 `run_manifest(..., allowed_root=...)`；为了兼容旧调用，Python API 省略该参数时仍按可信 Manifest 处理，不做路径围栏，新集成应显式传入允许根目录。Manifest 文件上限 8 MiB，任务数上限 10000。
 
 任务 `id` 在拼进默认输出目录（`build/<id>`）前会清洗成单个路径片段；重复 `id`、`images` 不是数组、`graph` 不是字符串都会在执行前被拒。上面示例的 `../build` 输出位于 Manifest 目录之外，运行时需配合 `--root .`（或把输出改到 Manifest 目录内）。
 
-任务字段：`id`、`graph` 或 `images`、`title`、`kind`、`formats`、`basename`、`output_dir`、`merge`；`images` 任务另支持 `direction`、`matrix_type`、`force_refresh`（布尔）；所有任务都可带 `layout`（与 CLI `--layout` 同一份 JSON 对象），因此 `density=node` 这类 0.5.0 的布局能力在批处理里同样可用。
+任务字段：`id`、`graph` 或 `images`、`title`、`kind`、`formats`、`basename`、`output_dir`、`merge`；`images` 任务另支持 `direction`、`matrix_type`、`force_refresh`（布尔）、`include_coordinates`（布尔，默认 `false`）；所有任务都可带 `layout`（与 CLI `--layout` 同一份 JSON 对象），因此 `density=node` 这类 0.5.0 的布局能力在批处理里同样可用。
 
 ```json
 {
@@ -283,6 +285,7 @@ img2diagram serve --host 127.0.0.1 --port 8765 --cache
 - `formats`：逗号分隔的 `canvas,mermaid`
 - `direction`：可选，`LR`、`RL`、`TB` 或 `BT`（process / graph 生效）
 - `matrix_type`：可选，`generic` 或 `swot`（matrix 生效）
+- `include_coordinates`：可选，`true/false`（默认 `false`）；开启后才要求模型估节点坐标，非法值返回 `400`
 - `layout`：可选，布局选项的 JSON 字符串，例如 `{"density": "node"}`；解析或校验失败返回 `400`
 
 响应包含 `graph`、各格式 artifact 文本和 `warnings`。视觉模型调用是同步阻塞的，路由内通过 `run_in_threadpool` 交给线程池执行，避免并发请求互相堵住事件循环；调用方负责将结果写到自己的存储。上游槽位以非阻塞方式申请：并发满时立刻返回 `503` 与 `Retry-After`，不会让 `/convert` 占着线程排队几十秒、把 `/render`、`/health` 这些廉价端点饿死。
@@ -295,7 +298,7 @@ img2diagram serve --host 127.0.0.1 --port 8765 --cache
 
 稳定异常基类为 `PipelineError`，包含 `InputError`、`ExtractionError`（超时为其子类 `ExtractionTimeout`）和 `RenderingError`。文件路径、模型网络和结构校验错误都会向调用方抛出异常；调用方应记录任务 ID、输入来源和错误内容，不要静默吞错。
 
-`ExtractionError` 带两个分类字段，调用方不必解析文案就能决定是否重试：`retryable`（上游 429/5xx、网络中断、超时为 `True`；401/403/404、返回类型不符为 `False`）与 `status_code`（有上游 HTTP 响应时的状态码，否则 `None`）。`ExtractionTimeout`、`ExtractionBusy` 天然 `retryable=True`。
+`ExtractionError` 带两个分类字段，调用方不必解析文案就能决定是否重试：`retryable`（上游 429/5xx、网络中断、超时为 `True`；401/403/404、返回类型不符、输出被截断为 `False`）与 `status_code`（有上游 HTTP 响应时的状态码，否则 `None`）。`ExtractionTimeout`、`ExtractionBusy` 天然 `retryable=True`。
 
 `formats`、`kind` 等廉价参数在调用视觉模型之前校验：格式写错（例如 `canvs`）会立刻抛 `InputError`，不会先产生一次计费请求。
 
@@ -368,8 +371,8 @@ artifacts = render_graph(graph, formats=("mywiki", "canvas"))
 
 ## Batch Manifest 返回码
 
-`img2diagram batch` 默认遇到首个错误就停止；`--continue-on-error` 会继续跑完剩余任务。报告包含 `total`、`succeeded`、`failed`、`skipped` 和逐任务结果。CLI 在存在失败任务时返回退出码 `2`，方便 CI 判断失败；完整报告仍会保留已完成任务的产物路径。
+`img2diagram batch` 默认遇到首个错误就停止；`--continue-on-error` 会继续跑完剩余任务。报告包含 `total`、`succeeded`、`failed`、`skipped`、`resumed`、`complete` 和逐任务结果（含 `attempts`、`job_hash`）。CLI 在存在失败任务时返回退出码 `2`，方便 CI 判断失败；完整报告仍会保留已完成任务的产物路径。
 
 ## 批处理并发
 
-`run_manifest(..., workers=N)` / `img2diagram batch --workers N` 并行执行任务，默认 1（串行）。实际线程数不超过上游并发名额（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2）；清单里有重复的 `output_dir` 时退回串行。未开 `--continue-on-error` 时，首个失败后不再开始新任务，已在途的任务会跑完并记入报告。
+`run_manifest(..., workers=N)` / `img2diagram batch --workers N` 并行执行任务，默认 1（串行）。实际线程数不超过上游并发名额（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2）；清单里有两个任务的最终输出目录解析成绝对路径后相同（包括默认 `build/<id>`、显式 `output_dir`、相对与绝对路径写法）时退回串行。未开 `--continue-on-error` 时，首个失败后不再开始新任务，已在途的任务会跑完并记入报告。

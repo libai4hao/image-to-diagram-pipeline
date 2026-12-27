@@ -9,6 +9,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from .cards import card_lines, markdown_lines
 from .layout import DiagramLayout, LayoutOptions, branch_color, layout
 from .layout.measure import TextMeasurer
 from .model import Graph, Node
@@ -42,45 +43,16 @@ def _markdown_text(value: Any, *, single_line: bool = False) -> str:
     return text
 
 
-def _branch_text(
+def _card_text(
     node: Node | dict[str, Any],
     children: Mapping[str, Sequence[Node]],
     *,
-    stop_ids: frozenset[str] | set[str] = frozenset(),
+    mode: str,
+    independent_ids: frozenset[str] | set[str] = frozenset(),
 ) -> str:
-    lines = [f"# {_markdown_text(node['label'])}"]
-
-    stack: list[tuple[Node, int]] = [
-        (child, 0) for child in reversed(children[node["id"]]) if child["id"] not in stop_ids
-    ]
-    while stack:
-        child, depth = stack.pop()
-        lines.append("  " * depth + f"- {_markdown_text(child['label'], single_line=True)}")
-        if child.get("description"):
-            note = _markdown_text(child["description"], single_line=True)
-            lines.append("  " * (depth + 1) + f"  - 备注：{note}")
-        for grandchild in reversed(children[child["id"]]):
-            if grandchild["id"] not in stop_ids:
-                stack.append((grandchild, depth + 1))
-
-    if node.get("description"):
-        lines.extend(["", _markdown_text(node["description"])])
-    return "\n".join(lines)
-
-
-def _folded_lines(
-    node: Node | dict[str, Any],
-    children: Mapping[str, Sequence[Node]],
-    *,
-    stop_ids: frozenset[str] | set[str] = frozenset(),
-) -> list[str]:
-    """Descendant list (and own description) folded into a hybrid parent card.
-
-    ``stop_ids`` are nodes that have independent cards of their own; their
-    subtrees are skipped so every node is shown in exactly one card.
-    """
-    text = _branch_text(node, children, stop_ids=stop_ids)
-    return text.split("\n", 1)[1].split("\n") if "\n" in text else []
+    """Canvas Markdown for one card, built from the same lines layout measured."""
+    lines = card_lines(node, children, mode=mode, independent_ids=independent_ids)
+    return "\n".join(markdown_lines(lines, _markdown_text))
 
 
 def render_canvas(
@@ -137,7 +109,7 @@ def render_canvas(
             {
                 "id": root_canvas_id,
                 "type": "text",
-                "text": f"# {_markdown_text(root_node.label)}",
+                "text": _card_text(root_node, children, mode="title"),
                 "x": root_box.x,
                 "y": root_box.y,
                 "width": root_box.w,
@@ -160,16 +132,13 @@ def render_canvas(
                     continue
                 node = nodes_by_id[node_id]
                 color = node.canvas_color or branch_color(branch_of.get(node_id, 0))
-                lines = [f"# {_markdown_text(node.label)}"]
-                if plan.density == "hybrid":
-                    lines.extend(_folded_lines(node, children, stop_ids=frozenset(plan.boxes)))
-                elif node.description:
-                    lines.extend(["", _markdown_text(node.description)])
+                mode = "hybrid" if plan.density == "hybrid" else "node"
+                text = _card_text(node, children, mode=mode, independent_ids=frozenset(plan.boxes))
                 nodes.append(
                     {
                         "id": _id("node", node_id),
                         "type": "text",
-                        "text": "\n".join(lines),
+                        "text": text,
                         "x": box.x,
                         "y": box.y,
                         "width": box.w,
@@ -200,7 +169,7 @@ def render_canvas(
                     {
                         "id": node_canvas_id,
                         "type": "text",
-                        "text": _branch_text(branch, children),
+                        "text": _card_text(branch, children, mode="branch"),
                         "x": box.x,
                         "y": box.y,
                         "width": box.w,

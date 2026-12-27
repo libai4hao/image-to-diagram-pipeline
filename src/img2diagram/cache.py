@@ -52,11 +52,12 @@ def cache_key(
     schema_version: str = "1.0",
     direction: str | None = None,
     matrix_type: str | None = None,
+    include_coordinates: bool = False,
     base_url: str | None = None,
 ) -> str:
     params = json.dumps(
         {
-            "version": 2,
+            "version": 3,
             "kind": kind,
             "title": title,
             "model": model,
@@ -64,6 +65,7 @@ def cache_key(
             "prompt": prompt_hash,
             "direction": direction,
             "matrix_type": matrix_type,
+            "include_coordinates": include_coordinates,
             "base_url": base_url,
         },
         sort_keys=True,

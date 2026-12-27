@@ -386,10 +386,22 @@ def _request_text(
 
     try:
         payload: Any = json.loads(text) if streamed or not hasattr(response, "json") else response.json()
-        content = payload["choices"][0]["message"]["content"]
+        choice = payload["choices"][0]
+        content = choice["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         # Usually a proxy returning an HTML error page: transient, worth retrying.
         raise ExtractError(f"Vision endpoint returned an unexpected payload at {endpoint}", retryable=True) from exc
+    # Truncation is a deterministic outcome: the JSON is cut mid-document, so
+    # the stricter-prompt retry below would pay again and truncate again.
+    finish_reason = choice.get("finish_reason") if isinstance(choice, dict) else None
+    if finish_reason == "length":
+        logger.warning("upstream %s stopped at the %d-token limit (finish_reason=length)", endpoint, MAX_TOKENS)
+        raise ExtractError(
+            f"Vision model output was truncated at the {MAX_TOKENS}-token limit ({endpoint}); "
+            "split the diagram into smaller screenshots or reduce its content"
+        )
+    if finish_reason == "content_filter":
+        raise ExtractError(f"Vision model stopped on content_filter at {endpoint}")
     if not isinstance(content, str):
         raise ExtractError(f"Vision endpoint returned non-text content at {endpoint}")
     return content
@@ -408,8 +420,25 @@ def _decode_graph(text: str) -> dict[str, Any]:
     return graph
 
 
-def _build_instruction(kind: str, title: str | None) -> str:
+def _build_instruction(kind: str, title: str | None, *, include_coordinates: bool = False) -> str:
     """The user-side prompt: requested kind/title plus the JSON shape contract."""
+    node_schema: dict[str, Any] = {
+        "id": "stable_snake_case_id",
+        "label": "exact visible text",
+        "parent": "parent id (mindmap only; root has null)",
+        "order": 0,
+        "description": "optional source note",
+        "color": "optional Obsidian Canvas color 1-6",
+    }
+    if include_coordinates:
+        node_schema.update(
+            {
+                "x": "optional approximate Canvas x coordinate in pixels",
+                "y": "optional approximate Canvas y coordinate in pixels",
+                "width": "optional approximate node width in pixels",
+                "height": "optional approximate node height in pixels",
+            }
+        )
     schema = {
         "schema_version": "1.0",
         "title": title or "Extracted diagram",
@@ -427,23 +456,17 @@ def _build_instruction(kind: str, title: str | None) -> str:
         ],
         "root": "root node id (mindmap only)",
         "direction": "LR | RL | TB | BT (process/graph only)",
-        "nodes": [
-            {
-                "id": "stable_snake_case_id",
-                "label": "exact visible text",
-                "parent": "parent id (mindmap only; root has null)",
-                "order": 0,
-                "description": "optional source note",
-                "color": "optional Obsidian Canvas color 1-6",
-                "x": "optional approximate Canvas x coordinate in pixels",
-                "y": "optional approximate Canvas y coordinate in pixels",
-                "width": "optional approximate node width in pixels",
-                "height": "optional approximate node height in pixels",
-            }
-        ],
+        "nodes": [node_schema],
         "edges": [{"from": "source node id", "to": "target node id", "label": "optional edge label"}],
         "uncertain": ["text or relationship that cannot be read confidently"],
     }
+    coordinate_rule = (
+        "When node positions are visible and can be estimated, include x/y/width/height "
+        "as approximate pixel coordinates using the original image canvas as reference. "
+        if include_coordinates
+        else "Do not include x/y/width/height coordinates on nodes; layout positions are "
+        "computed automatically from the structure. "
+    )
     instruction = (
         f"Extract the image(s) as a reusable diagram. Requested kind: {kind}. "
         f"Requested title: {title or 'infer from image'}.\n\n"
@@ -458,9 +481,8 @@ def _build_instruction(kind: str, title: str | None) -> str:
         "every non-root node must have a parent and the root must have parent null. "
         "For process diagrams, use explicit directed edges and preserve arrow labels. "
         "Keep separate concepts separate; do not flatten meaningful subgroups. "
-        "When node positions are visible and can be estimated, include x/y/width/height "
-        "as approximate pixel coordinates using the original image canvas as reference. "
-        "Return exactly this JSON shape (optional fields may be omitted):\n"
+        + coordinate_rule
+        + "Return exactly this JSON shape (optional fields may be omitted):\n"
         + json.dumps(schema, ensure_ascii=False, indent=2)
     )
     return instruction
@@ -469,13 +491,38 @@ def _build_instruction(kind: str, title: str | None) -> str:
 def extraction_fingerprint() -> str:
     """Hash of everything that shapes extraction output besides the inputs.
 
-    Covers the system prompt, the user-side instruction template and the image
-    preparation limits, so editing any of them cannot serve stale cached graphs.
+    Covers the system prompt, both user-side instruction templates (with and
+    without coordinates) and the image preparation limits, so editing any of
+    them cannot serve stale cached graphs.
     """
     material = "\n".join(
-        (SYSTEM_PROMPT, _build_instruction("{kind}", "{title}"), f"edge={MAX_EDGE};tokens={MAX_TOKENS}")
+        (
+            SYSTEM_PROMPT,
+            _build_instruction("{kind}", "{title}", include_coordinates=False),
+            _build_instruction("{kind}", "{title}", include_coordinates=True),
+            f"edge={MAX_EDGE};tokens={MAX_TOKENS}",
+        )
     )
     return hashlib.sha256(material.encode()).hexdigest()
+
+
+_COORDINATE_KEYS = ("x", "y", "width", "height")
+
+
+def _strip_coordinates(graph: dict[str, Any]) -> int:
+    """Drop model-supplied node coordinates when they were not requested."""
+    nodes = graph.get("nodes")
+    if not isinstance(nodes, list):
+        return 0
+    removed = 0
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        for key in _COORDINATE_KEYS:
+            if key in node:
+                node.pop(key, None)
+                removed += 1
+    return removed
 
 
 def extract_graph(
@@ -489,6 +536,7 @@ def extract_graph(
     verify_tls: bool = True,
     limiter: UpstreamLimiter | None = None,
     wait: float | None = None,
+    include_coordinates: bool = False,
 ) -> dict[str, Any]:
     """Extract a graph using any OpenAI-compatible multimodal endpoint.
 
@@ -498,7 +546,12 @@ def extract_graph(
 
     ``limiter`` defaults to the process-wide one; ``wait`` overrides how long to
     queue for a slot (``0`` fails fast with :class:`ExtractBusy`).
+    ``include_coordinates`` asks the model for estimated pixel coordinates
+    (opt-in: they lengthen the answer and steer layout to manual placement);
+    when off, any coordinates the model still emits are stripped.
     """
+    if not isinstance(include_coordinates, bool):
+        raise ValueError("include_coordinates must be a boolean")
     base_url = (base_url or os.getenv("OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL).rstrip("/")
     model = model or os.getenv("OPENAI_MODEL")
     if not model:
@@ -512,7 +565,7 @@ def extract_graph(
     if len(paths) > MAX_IMAGES:
         raise ValueError(f"At most {MAX_IMAGES} images per request are supported")
 
-    instruction = _build_instruction(kind, title)
+    instruction = _build_instruction(kind, title, include_coordinates=include_coordinates)
     content: list[dict[str, Any]] = [{"type": "text", "text": instruction}]
     prepared = [(path, _preflight_image(path)) for path in paths]
     total_pixels = sum(pixels for _, pixels in prepared)
@@ -607,6 +660,11 @@ def extract_graph(
         time.monotonic() - started,
         graph.get("kind", "unknown"),
     )
+
+    if not include_coordinates:
+        stripped = _strip_coordinates(graph)
+        if stripped:
+            logger.info("ignored %d model-supplied coordinate field(s): include_coordinates is off", stripped)
 
     if kind != "auto" and graph.get("kind") != kind:
         raise ExtractError(

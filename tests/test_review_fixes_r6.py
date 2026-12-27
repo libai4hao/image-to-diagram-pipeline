@@ -306,17 +306,31 @@ def test_batch_cli_enables_cache_by_default_and_no_cache_disables(tmp_path, monk
     manifest.write_text(json.dumps({"jobs": []}), encoding="utf-8")
     captured = {}
 
-    def fake_run_manifest(manifest_path, *, continue_on_error, allowed_root, cache=None, workers=1):
-        captured.update(cache=cache, workers=workers)
+    def fake_run_manifest(
+        manifest_path,
+        *,
+        continue_on_error,
+        allowed_root,
+        cache=None,
+        workers=1,
+        report_path=None,
+        resume=False,
+        max_retries=0,
+    ):
+        captured.update(cache=cache, workers=workers, report_path=report_path, resume=resume, retries=max_retries)
         return {"total": 0, "succeeded": 0, "failed": 0, "skipped": 0, "results": []}
 
     monkeypatch.setattr(cli, "run_manifest", fake_run_manifest)
     assert cli.main(["batch", str(manifest)]) == 0
     assert isinstance(captured["cache"], DirCache)
     assert captured["workers"] == 1
-    assert cli.main(["batch", str(manifest), "--no-cache", "--workers", "3"]) == 0
+    assert captured["resume"] is False
+    assert captured["retries"] == 2
+    assert cli.main(["batch", str(manifest), "--no-cache", "--workers", "3", "--resume", "--retries", "4"]) == 0
     assert captured["cache"] is None
     assert captured["workers"] == 3
+    assert captured["resume"] is True
+    assert captured["retries"] == 4
 
 
 # --- HTTP cache opt-in ---------------------------------------------------------

@@ -200,7 +200,9 @@ def test_batch_cli_default_root_uses_resolved_manifest_directory(tmp_path, monke
     monkeypatch.setattr(Path, "resolve", resolve)
     captured = {}
 
-    def fake_run_manifest(manifest_path, *, continue_on_error, allowed_root, cache=None, workers=1):
+    def fake_run_manifest(
+        manifest_path, *, continue_on_error, allowed_root, cache=None, workers=1, report_path=None, **kwargs
+    ):
         captured["root"] = allowed_root
         captured["cache"] = cache
         captured["workers"] = workers

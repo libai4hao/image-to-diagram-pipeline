@@ -14,7 +14,6 @@ import sys
 from pathlib import Path
 
 from .batch import run_manifest
-from .fsutil import write_text_atomic
 from .layout import LayoutOptions
 from .merge import merge_pair
 from .pipeline import (
@@ -134,6 +133,13 @@ def build_parser() -> argparse.ArgumentParser:
     extract.add_argument("--kind", choices=["auto", "mindmap", "process", "graph", "matrix"], default="auto")
     extract.add_argument("--direction", choices=["LR", "RL", "TB", "BT"], default=None)
     extract.add_argument("--matrix-type", choices=["generic", "swot"], default=None)
+    extract.add_argument(
+        "--include-coordinates",
+        action="store_true",
+        help="Ask the vision model for estimated node x/y/width/height (default: off)",
+    )
+    extract.add_argument("--no-cache", action="store_true", help="Bypass the local graph cache")
+    extract.add_argument("--force-refresh", action="store_true", help="Re-extract even if a cache entry exists")
     _add_config_flags(extract)
 
     render = sub.add_parser("render", help="Render an edited graph.json")
@@ -163,6 +169,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     batch.add_argument("--no-cache", action="store_true", help="Bypass the local graph cache")
     batch.add_argument(
+        "--resume",
+        action="store_true",
+        help="Reuse successful jobs from the existing report (same id, same definition, outputs present)",
+    )
+    batch.add_argument(
+        "--retries",
+        type=int,
+        default=2,
+        help="Retry retryable upstream failures (429/5xx/timeout) per job with backoff; default 2",
+    )
+    batch.add_argument(
         "--root",
         type=Path,
         default=None,
@@ -189,6 +206,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--kind", choices=["auto", "mindmap", "process", "graph", "matrix"], default="auto")
     run.add_argument("--direction", choices=["LR", "RL", "TB", "BT"], default=None)
     run.add_argument("--matrix-type", choices=["generic", "swot"], default=None)
+    run.add_argument(
+        "--include-coordinates",
+        action="store_true",
+        help="Ask the vision model for estimated node x/y/width/height (default: off)",
+    )
     run.add_argument(
         "--layout",
         type=_parse_layout,
@@ -243,12 +265,18 @@ def main(argv: list[str] | None = None) -> int:
                 for field, line in sources.items():
                     print(f"{field}: {line}")
                 return 0
-            graph = DiagramPipeline(config).extract(
+            from .cache import DirCache, default_cache_root
+
+            cache = None if args.no_cache else DirCache(default_cache_root())
+            graph = DiagramPipeline(config, cache=cache).extract(
                 args.images,
                 title=args.title,
                 kind=args.kind,
                 direction=args.direction,
                 matrix_type=args.matrix_type,
+                include_coordinates=args.include_coordinates,
+                force_refresh=args.force_refresh,
+                use_cache=not args.no_cache,
             )
             graph_path = save_graph(graph, args.output)
             print(f"Graph JSON: {graph_path}")
@@ -271,15 +299,17 @@ def main(argv: list[str] | None = None) -> int:
                 from .cache import DirCache, default_cache_root
 
                 cache = DirCache(default_cache_root())
+            report_path = args.report or (args.manifest.parent / "batch-report.json")
             report = run_manifest(
                 args.manifest,
                 continue_on_error=args.continue_on_error,
                 allowed_root=args.root or args.manifest.resolve().parent,
                 cache=cache,
                 workers=args.workers,
+                report_path=report_path,
+                resume=args.resume,
+                max_retries=args.retries,
             )
-            report_path = args.report or (args.manifest.parent / "batch-report.json")
-            write_text_atomic(report_path, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
             print(json.dumps({k: report[k] for k in ("total", "succeeded", "failed", "skipped")}, ensure_ascii=False))
             print(f"Batch report: {report_path}")
             return 0 if report["failed"] == 0 else 2
@@ -350,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
                 merge=merge_options,
                 direction=args.direction,
                 matrix_type=args.matrix_type,
+                include_coordinates=args.include_coordinates,
                 force_refresh=args.force_refresh,
                 layout_options=args.layout,
             )
