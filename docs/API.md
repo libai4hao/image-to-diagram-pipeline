@@ -24,7 +24,7 @@ python -m pip install "image-to-diagram-pipeline[extract]"
 从 Git 仓库安装（将组织和仓库地址替换为实际地址）：
 
 ```powershell
-python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.7.1"
+python -m pip install "image-to-diagram-pipeline[extract,api] @ git+https://github.com/YOUR_ORG/image-to-diagram-pipeline.git@v0.7.2"
 ```
 
 也可以使用 Git submodule，将本仓库固定到某个 tag 或 commit，再执行 `pip install -e ./vendor/image-to-diagram-pipeline`。
@@ -82,7 +82,7 @@ artifacts = render_graph(graph, ("canvas",), layout_options=LayoutOptions.compat
 
 - `fit`：`grow`（默认，高度 = max(显式 height, 文本度量高度)）或 `strict`（严格用显式尺寸，溢出只告警）。
 - `coordinates`：`auto`（默认，无坐标自动 / 全坐标 manual / 部分 pinned）、`manual`、`pinned`（显式节点固定为障碍，其余沿交叉轴避让）、`strict`（部分坐标抛 `GraphValidationError`）。
-- `density`：导图卡片粒度，`branch`（默认，一级分支一张卡）、`node`（每节点一张卡，父子连边）、`hybrid`（深度 ≤ `hybrid_depth` 独立成卡，更深折叠进父卡片）。
+- `density`：导图卡片粒度，`branch`（默认，一级分支一张卡）、`node`（每节点一张卡，父子连边）、`hybrid`（深度 ≤ `hybrid_depth` 独立成卡，更深的节点只折叠进其最近的独立祖先卡片；每个节点只出现一次）。
 - `align` / `crossing_min`：层内对齐与交叉最小化，默认居中 + 开启。
 - `cycle_backedge_ratio`：回边占比超过该阈值（默认 0.3）退回网格，否则分层 + 回边回路。
 - `max_side_edges` / `vary_parallel_edges` / `long_edge_channels`：边侧分摊、平行边旋转、长边通道占位。
@@ -156,7 +156,7 @@ class FixtureExtractor:
 result = DiagramPipeline(extractor=FixtureExtractor()).run(["diagram.png"], output_dir="build")
 ```
 
-契约：`extract()` 返回的 graph 必须已经满足请求（reconcile 过、可校验）；`Extraction` 在构造时把它校验并转成 `Graph`，所以返回原始 dict 也可以，下游只负责布局与渲染。`DiagramPipeline(config, cache=..., extractor=...)` 时缓存包在注入的实现外面，键由图片字节、请求意图、实际生效的端点/模型和抽取指纹共同决定；`pipeline.extract()` 始终直连底层实现、不读缓存（HTTP `/convert` 走这条路径）。
+契约：`extract()` 返回的 graph 必须已经满足请求（reconcile 过、可校验）；`Extraction` 在构造时把它校验并转成 `Graph`，所以返回原始 dict 也可以，下游只负责布局与渲染。`DiagramPipeline(config, cache=..., extractor=...)` 时缓存包在注入的实现外面，键由图片字节、请求意图、实际生效的端点/模型和抽取指纹共同决定；`pipeline.extract()` 默认直连底层实现、不读缓存；显式传 `use_cache=True` 且 pipeline 配置了 `cache=` 时改走缓存/single-flight（HTTP `/convert` 仅在服务端启用缓存时走这条路径）。
 
 迁移提示：0.6 起 `run()` 通过 `Extractor` 而不是 `DiagramPipeline.extract()` 取图，子类若重写了 `extract()` 请改用 `extractor=` 注入，否则 `run()` 不会走那段逻辑。
 
@@ -175,7 +175,7 @@ config, provenance = PipelineConfig.from_sources(
 
 配置文件支持 TOML（Python 3.10 需 `tomli`，已作条件依赖）或 JSON；文件中不存明文密钥，只用 `api_key_env` 指向环境变量名。CLI 提供 `--config / --base-url / --model / --timeout / --no-verify-tls / --show-config`，`--show-config` 打印各项取值来源（密钥脱敏）。
 
-缓存只存通过校验的 graph JSON，键为 sha256(带长度边界的图片字节 + 规范化参数)，参数包含抽取指纹（`extraction_fingerprint()`：system prompt、用户侧指令模板、`MAX_EDGE`/`MAX_TOKENS` 一起哈希）、`kind`、`title`、`direction`、`matrix_type` 以及实际生效的端点和模型，因此改动提示词、图像上限或请求约束都不会命中旧结果；命中时先重新校验，坏条目按未命中处理并被新结果覆盖。渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 Windows 下为 `%LOCALAPPDATA%\img2diagram\Cache`、其他平台为 `$XDG_CACHE_HOME/img2diagram`（未设置时为 `~/.cache/img2diagram`），可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存。长期运行的机器不会让缓存无限增长：写入时先删过期条目（`IMG2DIAGRAM_CACHE_TTL`，默认 30 天），再按最旧优先淘汰到 `IMG2DIAGRAM_CACHE_MAX_ENTRIES`（默认 512）以内，两项都设 0 表示不限制；清理只针对缓存根目录下的 `*.json`，读命中不走目录扫描。同一进程内，同键并发请求由 `CachingExtractor` 合并成一次上游调用，其余请求等锁后直接读缓存；失败也会在这批请求间共享同一个异常，避免上游故障时变成 N 倍计费（需要重试请重新发起调用）。锁表只淘汰空闲锁，不会移除仍在使用的锁。
+缓存只存通过校验的 graph JSON，键为 sha256(带长度边界的图片字节 + 规范化参数)，参数包含抽取指纹（`extraction_fingerprint()`：system prompt、用户侧指令模板、`MAX_EDGE`/`MAX_TOKENS` 一起哈希）、`kind`、`title`、`direction`、`matrix_type` 以及实际生效的端点和模型，因此改动提示词、图像上限或请求约束都不会命中旧结果；命中时先重新校验，坏条目按未命中处理并被新结果覆盖。渲染产物不缓存，布局改进无需失效缓存。`DiagramPipeline(config, cache=DirCache(...))` 启用，缓存目录默认 Windows 下为 `%LOCALAPPDATA%\img2diagram\Cache`、其他平台为 `$XDG_CACHE_HOME/img2diagram`（未设置时为 `~/.cache/img2diagram`），可用 `IMG2DIAGRAM_CACHE_DIR` 指定；CLI `run` 与 `batch` 默认开启，可用 `--no-cache` / `--force-refresh` 控制；HTTP 服务默认关闭缓存，`img2diagram serve --cache`（等价于 `IMG2DIAGRAM_HTTP_CACHE=1`）或 `create_app(cache=DirCache(...))` 才开启，按上传图片字节寻址。改预处理（例如大图缩放后的 JPEG 编码）不会改变缓存键：旧缓存条目仍按原始图片字节命中，只有拼图产物字节变化会让对应 `merge` 任务失效一次。长期运行的机器不会让缓存无限增长：写入时先删过期条目（`IMG2DIAGRAM_CACHE_TTL`，默认 30 天），再按最旧优先淘汰到 `IMG2DIAGRAM_CACHE_MAX_ENTRIES`（默认 512）以内，两项都设 0 表示不限制；清理只针对缓存根目录下的 `*.json`，读命中不走目录扫描。同一进程内，同键并发请求由 `CachingExtractor` 合并成一次上游调用，其余请求等锁后直接读缓存；失败也会在这批请求间共享同一个异常，避免上游故障时变成 N 倍计费（需要重试请重新发起调用）。锁表只淘汰空闲锁，不会移除仍在使用的锁。
 
 并发护栏由 `UpstreamLimiter` 承担：同时上游调用数（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2）、排队上限（`IMG2DIAGRAM_QUEUE_TIMEOUT`，默认 30s）。limiter 是显式对象，`UpstreamLimiter(limit, queue_timeout)` 可自建，`VisionExtractor(config, limiter=...)` 可注入，因此同进程里两个 pipeline 可以有不同上限，测试也不必和全局状态打交道；省略时用 `UpstreamLimiter.from_env()`，并在**构造时**（而不是导入时）读环境变量。`slot(wait=0)` 非阻塞，满员立刻抛 `ExtractBusy`；HTTP `/convert` 正是用它做准入，饱和时直接 503 + `Retry-After`，不再占着线程池线程排队。单次请求最多 4 张图、单文件不超过 50 MiB、总像素上限 40MP、长边超过 2048 先缩放再发送、上游 `max_tokens` 上限 8192、响应体不超过 4 MiB。所有重试共享同一个超时截止时间。
 
@@ -201,6 +201,8 @@ img2diagram render .\docs\diagrams\graph.json --layout '{"density": "node"}' --o
 ## 批处理 Manifest
 
 `img2diagram batch examples/workflow-manifest.json --root .` 可在一个现有构建任务中渲染多个已有 graph JSON。Manifest 中的相对路径以 Manifest 所在目录为基准；单个任务可指定 `graph`（只渲染）或 `images`（视觉提取并渲染）。失败默认停止；添加 `--continue-on-error` 可继续其他任务并在报告里列出错误。
+
+`images` 任务默认启用与 `run` 相同的本地缓存（目录由 `IMG2DIAGRAM_CACHE_DIR` 决定），加 `--no-cache` 关闭；任务内 `force_refresh: true` 仍表示强制重新提取。`--workers N`（默认 1）让多个任务并发执行，实际线程数不超过上游并发名额（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2）；自定义 `extractor` 没有 limiter 时不设上限。并发时结果仍按 Manifest 顺序写入报告；任一任务失败且未加 `--continue-on-error` 时不再提交新任务，已在执行的任务跑完后记入报告，其余计入 `skipped`。任务数、节点/边规模与单任务输出目录见下方上限说明；两个任务的最终输出目录相同（包括显式 `output_dir` 与另一个任务的默认 `build/<id>` 撞车）时自动退回串行，避免并发互踩产物。
 
 CLI 的 `graph`、`images` 和 `output_dir` 路径默认必须解析在 Manifest 所在目录内，拒绝 `../` 和目录外绝对路径；可信 Manifest 可用 `--root <目录>` 显式扩大允许范围。Python API 对应参数是 `run_manifest(..., allowed_root=...)`；为了兼容旧调用，Python API 省略该参数时仍按可信 Manifest 处理，不做路径围栏，新集成应显式传入允许根目录。Manifest 文件上限 8 MiB，任务数上限 10000。
 
@@ -247,6 +249,8 @@ python -m pip install -e ".[api]"
 # 可选：设置服务端 Bearer Token 后保护所有 /v1 路由
 $env:IMG2DIAGRAM_SERVICE_TOKEN = "替换为足够长的随机令牌"
 img2diagram serve --host 127.0.0.1 --port 8765
+# 可选：缓存 /v1/diagrams/convert 的提取结果（默认关闭）
+img2diagram serve --host 127.0.0.1 --port 8765 --cache
 ```
 
 健康检查：`GET /health`（公开）
@@ -265,7 +269,7 @@ img2diagram serve --host 127.0.0.1 --port 8765
 }
 ```
 
-`layout` 可选，取值同 `LayoutOptions`；写错键或类型返回 `422`。
+`layout` 可选，取值同 `LayoutOptions`；写错键或类型返回 `422`。图规模统一受校验上限约束：节点 ≤ 5000、边 ≤ 10000、象限条目合计 ≤ 5000（`schema.py` 的 `MAX_GRAPH_NODES` / `MAX_GRAPH_EDGES` / `MAX_MATRIX_ITEMS`），超限返回 `422`，CLI 与 Manifest 同样拒绝；这避免 8 MiB 请求体塞进超大规模图后拖慢布局（部分坐标避让仍超线性）。
 
 响应：`{"graph": {...}, "artifacts": {"canvas": "...", "mermaid": "..."}, "warnings": ["..."]}`
 
@@ -300,7 +304,7 @@ HTTP 层的状态码约定：
 - `400`：请求参数或格式非法（`formats` 未知、文件为空、`kind`/`direction`/`matrix_type` 取值不对、图片数量或像素超限、convert 的 `layout` 无法解析）
 - `401`：Bearer Token 缺失或不匹配
 - `413`：请求体超过 8 MiB（render）或 64 MiB（convert），或单文件超过 20 MiB / 总量超过 60 MiB
-- `422`：Graph JSON 结构校验失败，或 `layout` 选项非法（render）
+- `422`：Graph JSON 结构校验失败（含节点/边/象限条目超过规模上限），或 `layout` 选项非法（render）
 - `502`：上游视觉模型返回错误（只返回状态码和脱敏端点，不回显响应体或凭据）
 - `503`：本进程上游并发已满（`Retry-After: 5`），或上游限流 HTTP 429（`Retry-After: 10`）
 - `504`：上游视觉模型超时（`Retry-After: 5`）
@@ -365,3 +369,7 @@ artifacts = render_graph(graph, formats=("mywiki", "canvas"))
 ## Batch Manifest 返回码
 
 `img2diagram batch` 默认遇到首个错误就停止；`--continue-on-error` 会继续跑完剩余任务。报告包含 `total`、`succeeded`、`failed`、`skipped` 和逐任务结果。CLI 在存在失败任务时返回退出码 `2`，方便 CI 判断失败；完整报告仍会保留已完成任务的产物路径。
+
+## 批处理并发
+
+`run_manifest(..., workers=N)` / `img2diagram batch --workers N` 并行执行任务，默认 1（串行）。实际线程数不超过上游并发名额（`IMG2DIAGRAM_MAX_CONCURRENCY`，默认 2）；清单里有重复的 `output_dir` 时退回串行。未开 `--continue-on-error` 时，首个失败后不再开始新任务，已在途的任务会跑完并记入报告。

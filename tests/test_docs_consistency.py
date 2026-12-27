@@ -185,7 +185,8 @@ def test_cli_defaults_match_documents():
     assert (run["format"], run["kind"]) == ("both", "auto")
 
 
-def test_batch_failure_exit_code_is_documented_two(tmp_path):
+def test_batch_failure_exit_code_is_documented_two(tmp_path, monkeypatch):
+    monkeypatch.setenv("IMG2DIAGRAM_CACHE_DIR", str(tmp_path / "cache"))
     manifest = tmp_path / "manifest.json"
     manifest.write_text(
         json.dumps({"manifest_version": 1, "jobs": [{"id": "broken", "graph": "missing.json"}]}),

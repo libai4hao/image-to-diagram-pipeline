@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased - 0.7.2 性能优化与批处理并发
+
+落地外部评审的 `perf-0.7.1.patch`（本地处理热点的实测优化），复核后补齐批处理缓存、HTTP 缓存开关、图规模上限与 `hybrid_depth >= 2` 的重复展示问题，回归基线 486 条。
+
+- **大图上传准备**：长边超过 `MAX_EDGE=2048` 的 JPEG 缩放后仍编码为 JPEG（q92、4:4:4），不再一律转 PNG；PNG / 透明图仍走 PNG。只影响预处理，不算进 `extraction_fingerprint()`，旧缓存按原始图片字节继续有效。
+- **两图拼接提速**：`merge_pair()` 保存 PNG 去掉 `optimize=True`，2 图拼接明显变快，代价是文件体积略增；拼接产物字节变化会让已缓存的 `merge` 任务多付费提取一次。
+- **ORB 自动对齐分级特征**：先 6000 特征点，仅在「匹配/内点证据不足」时升到 12000；缩放/旋转不符属于确定性失败，不再白跑一遍 12000 的重试。样例偏移结果不变。
+- **手动坐标布局碰撞检测改扫描线**：2000 节点两两比较由 O(n²) 降为按 x 排序的扫描线，同时用字典代替层内 `list.index`。部分坐标（pinned）避让仍为超线性，靠新增规模上限兜底。
+- **CLI 延迟导入 `requests`**：仅真正调用视觉模型时才导入，缩短 `img2diagram` 命令行启动时间（`--help`、纯渲染不触发）。
+- **批量并发**：`img2diagram batch --workers N`（默认 1），实际线程数不超过 `IMG2DIAGRAM_MAX_CONCURRENCY`；失败且未 `--continue-on-error` 时不再提交新任务，结果仍按 Manifest 顺序写入报告。重复输出目录检测补上默认 `build/<id>` 与显式 `output_dir` 撞车的情况，撞车时自动退回串行。
+- **批处理默认缓存**：`batch` 默认启用本地 `DirCache`（与 `run` 相同目录），加 `--no-cache` 关闭；`run_manifest(..., cache=...)` 支持注入。HTTP `/convert` 默认仍不缓存，新增 `img2diagram serve --cache`（环境变量 `IMG2DIAGRAM_HTTP_CACHE=1`）或 `create_app(cache=...)` 显式开启，`DiagramPipeline.extract(..., use_cache=True)` 才会走缓存路径。
+- **图规模上限**：`validate_graph()` 统一限制节点 ≤ 5000、边 ≤ 10000、象限条目合计 ≤ 5000，HTTP `/v1/diagrams/render` 返回 `422`，CLI / Manifest 同步拒绝；防止 8 MiB 请求体塞进超大规模图拖死布局。
+- **`density=hybrid` 根卡片高度**：根卡片只渲染标题，布局此前却按整棵树折叠后的文字量量高（测试图 1236px），现在只按标题度量（150px）。
+- **`hybrid_depth >= 2` 内容重复**：深度 ≤ `hybrid_depth` 的节点既有独立卡片、又被折叠进祖先卡片。现在每个节点只出现在一张卡片里：独立成卡的节点不再被祖先折叠，节点只折叠没有独立卡片的后代；`hybrid_depth=1` 输出保持不变。布局度量与 Canvas 渲染共用同一套「跳过独立节点」规则。
+- **已知限制（未处理）**：`MAX_EDGE=2048` 按长边缩放，1300×6000 这类超长截图会缩到约 444px 宽、影响识别质量；按高度切片分多张上传需要改提示词与抽取指纹并使现有缓存整体失效，另立任务评估。
+- **测试**：`tests/test_review_fixes_r6.py` 覆盖上述优化与修复（含 ORB 重试边界、批处理并发/串行回退/缓存、HTTP 缓存开关、规模上限）；466 → 486，`ruff check` 与 `ruff format --check` 干净。版本号 0.7.1 → 0.7.2。
+
 ## Unreleased - 0.7.1 代码审查补丁
 
 第三轮代码审核（0.7.0，423 用例基线）的落地：1 个 P1（思维导图连线侧与坐标脱节）、3 个 P2（长标题写盘失败、HTTP 插件被冻结吞掉、并发失败各自重试上游）、9 个 P3（合并输入残留、schema 与运行时口径、`directed: null`、静默忽略显式尺寸、slug 碰撞与覆盖、坏缓存不自愈、Bearer 方案名大小写、重复预检、渲染器未用冻结字段），全部附回归用例，收口于 442。

@@ -722,8 +722,9 @@ class DiagramPipeline:
         matrix_type: str | None = None,
         warnings: list[str] | None = None,
         slot_wait: float | None = None,
+        use_cache: bool = False,
     ) -> Graph:
-        """One-shot extraction that bypasses the cache (``run`` adds caching on top).
+        """One-shot extraction that bypasses the cache unless ``use_cache=True``.
 
         Returns a validated :class:`Graph`; it still behaves like the JSON
         mapping (``graph["title"]``, ``dict(graph)``) and ``graph.to_dict()``
@@ -731,6 +732,9 @@ class DiagramPipeline:
 
         ``slot_wait=0`` fails fast with :class:`ExtractionBusy` instead of
         queueing for an upstream slot — what the HTTP adapter uses.
+        ``use_cache=True`` routes through the cache/single-flight wrapper when
+        the pipeline was built with ``cache=`` (the HTTP adapter opts in when
+        the cache is enabled); the default keeps the documented bypass.
         """
         request = ExtractRequest(
             tuple(Path(path) for path in images),
@@ -741,7 +745,8 @@ class DiagramPipeline:
             slot_wait=slot_wait,
         )
         _validate_request(request)
-        extraction = self.extractor.extract(request)
+        extractor = self._caching if use_cache and self._caching is not None else self.extractor
+        extraction = extractor.extract(request)
         if warnings is not None:
             warnings.extend(extraction.warnings)
         return extraction.graph

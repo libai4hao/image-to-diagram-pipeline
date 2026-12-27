@@ -42,10 +42,17 @@ def _markdown_text(value: Any, *, single_line: bool = False) -> str:
     return text
 
 
-def _branch_text(node: Node | dict[str, Any], children: Mapping[str, Sequence[Node]]) -> str:
+def _branch_text(
+    node: Node | dict[str, Any],
+    children: Mapping[str, Sequence[Node]],
+    *,
+    stop_ids: frozenset[str] | set[str] = frozenset(),
+) -> str:
     lines = [f"# {_markdown_text(node['label'])}"]
 
-    stack: list[tuple[Node, int]] = [(child, 0) for child in reversed(children[node["id"]])]
+    stack: list[tuple[Node, int]] = [
+        (child, 0) for child in reversed(children[node["id"]]) if child["id"] not in stop_ids
+    ]
     while stack:
         child, depth = stack.pop()
         lines.append("  " * depth + f"- {_markdown_text(child['label'], single_line=True)}")
@@ -53,16 +60,26 @@ def _branch_text(node: Node | dict[str, Any], children: Mapping[str, Sequence[No
             note = _markdown_text(child["description"], single_line=True)
             lines.append("  " * (depth + 1) + f"  - 备注：{note}")
         for grandchild in reversed(children[child["id"]]):
-            stack.append((grandchild, depth + 1))
+            if grandchild["id"] not in stop_ids:
+                stack.append((grandchild, depth + 1))
 
     if node.get("description"):
         lines.extend(["", _markdown_text(node["description"])])
     return "\n".join(lines)
 
 
-def _folded_lines(node: Node | dict[str, Any], children: Mapping[str, Sequence[Node]]) -> list[str]:
-    """Descendant list (and own description) folded into a hybrid parent card."""
-    text = _branch_text(node, children)
+def _folded_lines(
+    node: Node | dict[str, Any],
+    children: Mapping[str, Sequence[Node]],
+    *,
+    stop_ids: frozenset[str] | set[str] = frozenset(),
+) -> list[str]:
+    """Descendant list (and own description) folded into a hybrid parent card.
+
+    ``stop_ids`` are nodes that have independent cards of their own; their
+    subtrees are skipped so every node is shown in exactly one card.
+    """
+    text = _branch_text(node, children, stop_ids=stop_ids)
     return text.split("\n", 1)[1].split("\n") if "\n" in text else []
 
 
@@ -145,7 +162,7 @@ def render_canvas(
                 color = node.canvas_color or branch_color(branch_of.get(node_id, 0))
                 lines = [f"# {_markdown_text(node.label)}"]
                 if plan.density == "hybrid":
-                    lines.extend(_folded_lines(node, children))
+                    lines.extend(_folded_lines(node, children, stop_ids=frozenset(plan.boxes)))
                 elif node.description:
                     lines.extend(["", _markdown_text(node.description)])
                 nodes.append(

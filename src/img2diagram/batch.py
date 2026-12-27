@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections import Counter
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -30,19 +33,49 @@ class BatchError(RuntimeError):
     """Raised when a batch manifest cannot be parsed or executed."""
 
 
+def _job_output_dir(job: Any, index: int, job_dirs: list[str]) -> Any:
+    if isinstance(job, dict):
+        return job.get("output_dir", f"build/{job_dirs[index]}")
+    return f"build/{job_dirs[index]}"
+
+
+def _effective_workers(engine: DiagramPipeline, jobs: list[Any], job_dirs: list[str], requested: int) -> int:
+    """Clamp concurrency to what is safe for this pipeline and manifest."""
+    if requested < 1:
+        raise BatchError("workers must be at least 1")
+    # 超过上游名额的线程只会排队，排满 queue_timeout 后变成 ExtractionBusy。
+    # 缓存装饰器包了一层时 limiter 在 inner 上。
+    extractor = engine.extractor
+    limiter = getattr(extractor, "limiter", None) or getattr(getattr(extractor, "inner", None), "limiter", None)
+    if limiter is not None:
+        requested = min(requested, limiter.limit)
+    # 两个任务写同一个输出目录时结果取决于完成顺序，退回串行。默认目录
+    # （build/<安全 id>）也要算进来：显式写 build/a 与 id=a 的默认目录是同一个。
+    outputs = []
+    for index, job in enumerate(jobs):
+        raw = _job_output_dir(job, index, job_dirs)
+        text = os.fspath(raw) if isinstance(raw, (str, os.PathLike)) else str(raw)
+        outputs.append(os.path.normcase(os.path.normpath(text)))
+    return 1 if len(set(outputs)) != len(outputs) else requested
+
+
 def run_manifest(
     manifest_path: str | Path,
     *,
     pipeline: DiagramPipeline | None = None,
     continue_on_error: bool = False,
     allowed_root: str | Path | None = None,
+    cache: Any = None,
+    workers: int = 1,
 ) -> dict[str, Any]:
     """Run jobs declared in a JSON manifest.
 
     Relative paths are resolved from the manifest folder. When ``allowed_root``
     is provided, inputs and outputs must stay within that directory. Omitting it
     preserves the legacy trusted-manifest behaviour; the CLI always supplies the
-    manifest folder as its default boundary.
+    manifest folder as its default boundary. ``cache`` is forwarded to the
+    default ``DiagramPipeline`` when ``pipeline`` is not supplied (the CLI
+    passes the local ``DirCache`` unless ``--no-cache``).
     """
     manifest_file = Path(manifest_path).resolve()
     root = Path(allowed_root).resolve() if allowed_root is not None else None
@@ -75,16 +108,16 @@ def run_manifest(
     if collisions:
         raise BatchError(f"Job ids map to the same output directory: {', '.join(collisions)}")
 
-    engine = pipeline or DiagramPipeline()
-    results: list[dict[str, Any]] = []
-    for index, job in enumerate(manifest["jobs"]):
+    engine = pipeline or DiagramPipeline(cache=cache)
+
+    def run_one(index: int, job: Any) -> dict[str, Any]:
         job_id = declared[index]
         try:
             if not isinstance(job, dict):
                 raise BatchError("Job must be a JSON object")
             output_dir = _resolve(
                 manifest_file.parent,
-                job.get("output_dir", f"build/{job_dirs[index]}"),
+                _job_output_dir(job, index, job_dirs),
                 root,
             )
             formats = job.get("formats", ["canvas", "mermaid"])
@@ -136,22 +169,44 @@ def run_manifest(
             else:
                 raise BatchError("Job must define either graph or images")
             graph = result.graph
-            results.append(
-                {
-                    "id": job_id,
-                    "status": "success",
-                    "title": graph.get("title"),
-                    "kind": graph.get("kind"),
-                    "output_paths": result.output_paths,
-                    "graph_path": result.graph_path,
-                    "merged_image": result.merged_image,
-                    "warnings": result.warnings,
-                }
-            )
+            return {
+                "id": job_id,
+                "status": "success",
+                "title": graph.get("title"),
+                "kind": graph.get("kind"),
+                "output_paths": result.output_paths,
+                "graph_path": result.graph_path,
+                "merged_image": result.merged_image,
+                "warnings": result.warnings,
+            }
         except Exception as exc:  # noqa: BLE001 - 单个 job 失败要记进报告并继续跑下一个任务
-            results.append({"id": job_id, "status": "error", "error": str(exc)})
-            if not continue_on_error:
+            return {"id": job_id, "status": "error", "error": str(exc)}
+
+    jobs = manifest["jobs"]
+    workers = _effective_workers(engine, jobs, job_dirs, workers)
+    done: dict[int, dict[str, Any]] = {}
+    if workers == 1:
+        for index, job in enumerate(jobs):
+            done[index] = run_one(index, job)
+            if done[index]["status"] == "error" and not continue_on_error:
                 break
+    else:
+        engine.registry.list()  # 插件发现不是线程安全的，开线程前做完
+        queue = iter(enumerate(jobs))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            running = {pool.submit(run_one, i, job): i for i, job in islice(queue, workers)}
+            stop = False
+            while running:
+                finished, _ = wait(running, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    index = running.pop(future)
+                    done[index] = future.result()
+                    stop = stop or (done[index]["status"] == "error" and not continue_on_error)
+                if not stop:
+                    # 只按空位补交：失败后不再开始新的付费任务。
+                    for i, job in islice(queue, workers - len(running)):
+                        running[pool.submit(run_one, i, job)] = i
+    results = [done[index] for index in sorted(done)]
 
     return {
         "manifest": str(manifest_file),

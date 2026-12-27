@@ -144,7 +144,8 @@ def test_http_auth_runs_before_body_limit(monkeypatch):
     assert response.status_code == 401
 
 
-def test_batch_cli_accepts_explicit_trusted_root(tmp_path):
+def test_batch_cli_accepts_explicit_trusted_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("IMG2DIAGRAM_CACHE_DIR", str(tmp_path / "cache"))
     inside = tmp_path / "manifests"
     inside.mkdir()
     sample = ROOT / "samples/spring-mvc/graph.json"
@@ -162,7 +163,8 @@ def test_batch_cli_accepts_explicit_trusted_root(tmp_path):
     assert (tmp_path / "out" / "graph.json").exists()
 
 
-def test_batch_cli_defaults_to_manifest_directory_boundary(tmp_path):
+def test_batch_cli_defaults_to_manifest_directory_boundary(tmp_path, monkeypatch):
+    monkeypatch.setenv("IMG2DIAGRAM_CACHE_DIR", str(tmp_path / "cache"))
     inside = tmp_path / "manifests"
     inside.mkdir()
     sample = ROOT / "samples/spring-mvc/graph.json"
@@ -181,6 +183,7 @@ def test_batch_cli_defaults_to_manifest_directory_boundary(tmp_path):
 
 
 def test_batch_cli_default_root_uses_resolved_manifest_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("IMG2DIAGRAM_CACHE_DIR", str(tmp_path / "cache"))
     link_dir = tmp_path / "links"
     real_dir = tmp_path / "real"
     link_dir.mkdir()
@@ -197,8 +200,10 @@ def test_batch_cli_default_root_uses_resolved_manifest_directory(tmp_path, monke
     monkeypatch.setattr(Path, "resolve", resolve)
     captured = {}
 
-    def fake_run_manifest(manifest_path, *, continue_on_error, allowed_root):
+    def fake_run_manifest(manifest_path, *, continue_on_error, allowed_root, cache=None, workers=1):
         captured["root"] = allowed_root
+        captured["cache"] = cache
+        captured["workers"] = workers
         return {"total": 0, "succeeded": 0, "failed": 0, "skipped": 0, "results": []}
 
     monkeypatch.setattr(cli, "run_manifest", fake_run_manifest)

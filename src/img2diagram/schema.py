@@ -14,6 +14,12 @@ from typing import Any
 
 SCHEMA_VERSION = "1.0"
 MAX_LAYOUT_NUMBER = 2**53 - 1
+#: Resource caps enforced by every entry point (HTTP /render included): layout
+#: is at best O(n log n) and pinned placement is superlinear, so an 8 MiB body
+#: must not be able to hand us an arbitrarily large graph.
+MAX_GRAPH_NODES = 5_000
+MAX_GRAPH_EDGES = 10_000
+MAX_MATRIX_ITEMS = 5_000
 KINDS = frozenset({"mindmap", "process", "graph", "matrix"})
 SHAPES = frozenset({"rect", "round", "pill", "diamond"})
 DIRECTIONS = frozenset({"LR", "RL", "TB", "BT"})
@@ -236,6 +242,8 @@ def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
     nodes = graph.get("nodes", [])
     if not isinstance(nodes, list):
         raise GraphValidationError("nodes must be an array")
+    if len(nodes) > MAX_GRAPH_NODES:
+        raise GraphValidationError(f"nodes exceeds the {MAX_GRAPH_NODES} node limit")
     if kind != "matrix" and not nodes:
         raise GraphValidationError("nodes must be a non-empty array")
     ids: set[str] = set()
@@ -252,6 +260,8 @@ def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
             raise GraphValidationError("edges must be an array")
     elif not isinstance(edges, list):
         raise GraphValidationError("edges must be an array")
+    if edges and len(edges) > MAX_GRAPH_EDGES:
+        raise GraphValidationError(f"edges exceeds the {MAX_GRAPH_EDGES} edge limit")
     for index, edge in enumerate(edges or ()):
         _validate_edge(index, edge, ids)
 
@@ -260,8 +270,14 @@ def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:
         raise GraphValidationError("quadrants must be an array")
     seen_quadrants: set[str] = set()
     seen_positions: set[str] = set()
+    item_count = 0
     for index, quadrant in enumerate(quadrants or ()):
         _validate_quadrant(index, quadrant, seen_quadrants, seen_positions)
+        items = quadrant.get("items") if isinstance(quadrant, dict) else None
+        if isinstance(items, list):
+            item_count += len(items)
+            if item_count > MAX_MATRIX_ITEMS:
+                raise GraphValidationError(f"quadrant items exceed the {MAX_MATRIX_ITEMS} item limit")
 
     if kind == "mindmap":
         by_id = {node["id"]: node for node in nodes}

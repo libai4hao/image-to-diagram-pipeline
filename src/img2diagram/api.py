@@ -128,11 +128,16 @@ def _frozen_default_registry() -> RendererRegistry:
 def create_app(
     pipeline: DiagramPipeline | None = None,
     service_token: str | None = None,
+    cache: Any = None,
 ):
     """Create a FastAPI app lazily so FastAPI is not a core dependency.
 
     If `service_token` or IMG2DIAGRAM_SERVICE_TOKEN is set, all /v1 routes
     require an Authorization: Bearer <token> header. /health remains public.
+
+    Result caching is off by default: pass ``cache=DirCache(...)`` or start the
+    CLI with ``serve --cache`` (sets ``IMG2DIAGRAM_HTTP_CACHE=1``) to cache
+    ``/v1/diagrams/convert`` graphs on disk, keyed by the uploaded bytes.
     """
     try:
         from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -141,7 +146,21 @@ def create_app(
     except ImportError as exc:  # pragma: no cover - depends on optional extra
         raise RuntimeError("HTTP API requires the optional dependency: pip install .[api]") from exc
 
-    engine = pipeline or DiagramPipeline(PipelineConfig(), registry=_frozen_default_registry())
+    if (
+        pipeline is None
+        and cache is None
+        and os.getenv("IMG2DIAGRAM_HTTP_CACHE", "").strip().lower()
+        in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+    ):
+        from .cache import DirCache, default_cache_root
+
+        cache = DirCache(default_cache_root())
+    engine = pipeline or DiagramPipeline(PipelineConfig(), registry=_frozen_default_registry(), cache=cache)
     expected_token = service_token or os.getenv("IMG2DIAGRAM_SERVICE_TOKEN")
     app = FastAPI(title="Image-to-Diagram Pipeline API", version=__version__)
     app.add_middleware(
@@ -254,6 +273,8 @@ def create_app(
                         matrix_type=matrix_type,
                         # 非阻塞准入：满员立刻 503，不占着线程池线程排 30 秒队
                         slot_wait=0,
+                        # 仅在服务端启用缓存（serve --cache / cache=...）时生效
+                        use_cache=True,
                     )
                 )
                 rendered = await run_in_threadpool(

@@ -57,16 +57,29 @@ def _preset(index: int, total: int) -> tuple[int, int, int, int, str]:
     )
 
 
-def _subtree_lines(node: dict[str, Any], children: dict[str, list[dict[str, Any]]]) -> list[str]:
+def _subtree_lines(
+    node: dict[str, Any], children: dict[str, list[dict[str, Any]]], stop_ids: set[str] | frozenset[str] = frozenset()
+) -> list[str]:
+    """Descendant lines; subtrees rooted at ``stop_ids`` are skipped.
+
+    In hybrid mode the independent nodes have cards of their own, so folding
+    them into an ancestor too would show the same node twice. Every node
+    therefore belongs to exactly one card: a node at ``hybrid_depth`` folds all
+    of its descendants, shallower nodes only fold what has no card of its own
+    (for depth < hybrid_depth that is just their own description).
+    """
     lines: list[str] = []
-    stack: list[tuple[dict[str, Any], int]] = [(child, 0) for child in reversed(children[node["id"]])]
+    stack: list[tuple[dict[str, Any], int]] = [
+        (child, 0) for child in reversed(children[node["id"]]) if child["id"] not in stop_ids
+    ]
     while stack:
         child, depth = stack.pop()
         lines.append("  " * depth + child["label"])
         if child.get("description"):
             lines.append("  " * (depth + 1) + "备注：" + child["description"])
         for grandchild in reversed(children[child["id"]]):
-            stack.append((grandchild, depth + 1))
+            if grandchild["id"] not in stop_ids:
+                stack.append((grandchild, depth + 1))
     if node.get("description"):
         lines.append(node["description"])
     return lines
@@ -223,7 +236,12 @@ def _tree(
     root_measured = 0
     for nid in independent:
         node = nodes_by_id[nid]
-        folded = "" if options.density == "node" else "\n".join(_subtree_lines(node, children))
+        # 根卡片只渲染标题；hybrid 下独立成卡的子节点不再重复折叠进祖先卡片。
+        if options.density == "node" or nid == graph["root"]:
+            folded = ""
+        else:
+            stop_ids = independent if options.density == "hybrid" else frozenset()
+            folded = "\n".join(_subtree_lines(node, children, stop_ids))
         measured = measurer.card_size(node["label"], folded, width=widths[nid])[1]
         if nid == graph["root"]:
             root_measured = measured

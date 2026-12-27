@@ -156,6 +156,13 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("manifest", type=Path)
     batch.add_argument("--continue-on-error", action="store_true")
     batch.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="Jobs to run in parallel (capped by IMG2DIAGRAM_MAX_CONCURRENCY; default 1)",
+    )
+    batch.add_argument("--no-cache", action="store_true", help="Bypass the local graph cache")
+    batch.add_argument(
         "--root",
         type=Path,
         default=None,
@@ -169,6 +176,11 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--reload", action="store_true")
+    serve.add_argument(
+        "--cache",
+        action="store_true",
+        help="Cache /v1/diagrams/convert results in the local cache directory (default: off)",
+    )
 
     run = sub.add_parser("run", help="End-to-end extract and render")
     run.add_argument("images", nargs="+", type=Path)
@@ -254,10 +266,17 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "batch":
+            cache = None
+            if not args.no_cache:
+                from .cache import DirCache, default_cache_root
+
+                cache = DirCache(default_cache_root())
             report = run_manifest(
                 args.manifest,
                 continue_on_error=args.continue_on_error,
                 allowed_root=args.root or args.manifest.resolve().parent,
+                cache=cache,
+                workers=args.workers,
             )
             report_path = args.report or (args.manifest.parent / "batch-report.json")
             write_text_atomic(report_path, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
@@ -273,6 +292,10 @@ def main(argv: list[str] | None = None) -> int:
                     "Refusing to listen on a non-loopback address without "
                     "IMG2DIAGRAM_SERVICE_TOKEN; set the token or bind 127.0.0.1"
                 )
+            if args.cache:
+                # uvicorn 的 factory 模式不带参数，用环境变量把开关传给 create_app；
+                # --reload 的子进程会继承它。
+                os.environ["IMG2DIAGRAM_HTTP_CACHE"] = "1"
             try:
                 import fastapi  # noqa: F401 - verify optional API dependency before starting
                 import multipart  # noqa: F401 - FastAPI's multipart upload parser

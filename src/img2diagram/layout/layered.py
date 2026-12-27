@@ -335,6 +335,19 @@ def _push_out(box: Box, placed: list[Box], horizontal: bool, gutter_cross: int) 
     return candidate
 
 
+def _overlapping_ids(boxes: dict[str, Box]) -> set[str]:
+    """Sweep along x so only boxes whose x-ranges intersect are compared."""
+    hit: set[str] = set()
+    active: list[tuple[str, Box]] = []
+    for node_id, box in sorted(boxes.items(), key=lambda item: item[1].x):
+        active = [item for item in active if item[1].right > box.x]
+        for other_id, other in active:
+            if box.overlaps(other):
+                hit.update((node_id, other_id))
+        active.append((node_id, box))
+    return hit
+
+
 def _fallback_sides(levels: dict[str, int], direction: str, source: str, target: str) -> tuple[str, str]:
     forward = (levels.get(target, 0) >= levels.get(source, 0)) == (direction in {"LR", "TB"})
     if direction in {"TB", "BT"}:
@@ -452,11 +465,8 @@ def plan_layered(
             )
             for node in nodes
         }
-        overlapped = [
-            node["id"]
-            for node in nodes
-            if any(boxes[node["id"]].overlaps(boxes[other["id"]]) for other in nodes if other is not node)
-        ]
+        hit = _overlapping_ids(boxes)
+        overlapped = [node["id"] for node in nodes if node["id"] in hit]
         if overlapped:
             warnings.append("手动坐标存在重叠节点：" + ", ".join(overlapped))
     elif strategy == "pinned":
@@ -471,12 +481,10 @@ def plan_layered(
                 )
                 boxes[node["id"]] = box
                 placed.append(box)
+        slot = {node_id: i for items in _order.values() for i, node_id in enumerate(items)}
         order_key = sorted(
             (node for node in nodes if node["id"] not in boxes),
-            key=lambda n: (
-                levels[n["id"]],
-                _order.get(levels[n["id"]], []).index(n["id"]) if n["id"] in _order.get(levels[n["id"]], []) else 0,
-            ),
+            key=lambda n: (levels[n["id"]], slot.get(n["id"], 0)),
         )
         for node in order_key:
             box = _push_out(ideal[node["id"]], placed, horizontal, gutter_cross)

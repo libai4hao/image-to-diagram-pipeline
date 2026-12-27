@@ -19,6 +19,15 @@ from .imageutil import (
 )
 
 RATIO_TEST = 0.72
+# 暴力匹配耗时约随特征数平方增长：先用一半，证据不足再用全量。
+ORB_FAST_FEATURES = 6000
+ORB_MAX_FEATURES = 12000
+
+
+class _InsufficientMatches(RuntimeError):
+    """ORB 找到的匹配/内点太少，换更多特征点可能成功（值得重试）。"""
+
+
 MAX_INPUT_BYTES = DEFAULT_RASTER_MAX_BYTES
 MAX_INPUT_PIXELS = DEFAULT_RASTER_MAX_PIXELS
 MAX_CANVAS_PIXELS = 80_000_000
@@ -87,17 +96,28 @@ def estimate_translation(image_a: Path, image_b: Path) -> tuple[int, int]:
     if a is None or b is None:
         raise ValueError("Could not decode one of the input images")
 
-    detector = cv2.ORB_create(nfeatures=12000, scaleFactor=1.2, nlevels=8)
+    def align(features: int) -> tuple[int, int]:
+        return _align_orb(cv2, np, a, b, features)
+
+    try:
+        return align(ORB_FAST_FEATURES)
+    except _InsufficientMatches:
+        # 只有「证据不足」才值得加特征点重试；缩放/旋转不符是确定性结论，重试只会白跑一遍。
+        return align(ORB_MAX_FEATURES)
+
+
+def _align_orb(cv2: Any, np: Any, a: Any, b: Any, features: int) -> tuple[int, int]:
+    detector = cv2.ORB_create(nfeatures=features, scaleFactor=1.2, nlevels=8)
     key_a, desc_a = detector.detectAndCompute(a, None)
     key_b, desc_b = detector.detectAndCompute(b, None)
     if desc_a is None or desc_b is None:
-        raise RuntimeError("Not enough visual features to align the screenshots")
+        raise _InsufficientMatches("Not enough visual features to align the screenshots")
 
     matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
     pairs = matcher.knnMatch(desc_b, desc_a, k=2)
     good = filter_ratio_matches(pairs)
     if len(good) < 8:
-        raise RuntimeError(f"Only {len(good)} matching features found; supply a manual --offset.")
+        raise _InsufficientMatches(f"Only {len(good)} matching features found; supply a manual --offset.")
 
     pts_b = np.float32([key_b[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
     pts_a = np.float32([key_a[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
@@ -110,7 +130,7 @@ def estimate_translation(image_a: Path, image_b: Path) -> tuple[int, int]:
         confidence=0.995,
     )
     if matrix is None or inliers is None or int(inliers.sum()) < 6:
-        raise RuntimeError("Could not find a reliable screenshot alignment")
+        raise _InsufficientMatches("Could not find a reliable screenshot alignment")
 
     scale = (matrix[0, 0] ** 2 + matrix[1, 0] ** 2) ** 0.5
     rotation = abs(math.degrees(math.atan2(matrix[1, 0], matrix[0, 0])))
@@ -190,7 +210,7 @@ def merge_pair(
     fd, temporary = tempfile.mkstemp(dir=output.parent, suffix=".png")
     os.close(fd)
     try:
-        canvas.save(temporary, format="PNG", optimize=True)
+        canvas.save(temporary, format="PNG")
         os.replace(temporary, output)
     finally:
         if os.path.exists(temporary):

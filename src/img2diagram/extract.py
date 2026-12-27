@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import importlib.util
 import io
 import json
 import logging
@@ -28,10 +29,18 @@ from .imageutil import (
     preflight_raster,
 )
 
-try:
-    import requests
-except ModuleNotFoundError:  # 只做 canvas/mermaid 导出时不必安装 requests
-    requests = None
+
+class _LazyRequests:
+    """首次访问属性时才导入 requests（约占 CLI 启动时间一半，render/merge 用不到）。"""
+
+    def __getattr__(self, name: str) -> Any:
+        import requests as module
+
+        return getattr(module, name)
+
+
+# 只做 canvas/mermaid 导出时不必安装 requests
+requests = _LazyRequests() if importlib.util.find_spec("requests") else None
 
 REQUESTS_AVAILABLE = requests is not None
 
@@ -266,9 +275,15 @@ def _image_data_url(path: Path, *, expected_pixels: int | None = None) -> tuple[
             oriented = ImageOps.exif_transpose(image)
             oriented.thumbnail((MAX_EDGE, MAX_EDGE))
             buffer = io.BytesIO()
-            flatten_to_rgb(oriented).save(buffer, format="PNG")
+            if image_format in ("JPEG", "MPO"):
+                # 有损来源再存 PNG 只会放大噪点：编码慢、上传体积大好几倍。
+                # 4:4:4 (subsampling=0) 保住彩色文字边缘。
+                flatten_to_rgb(oriented).save(buffer, format="JPEG", quality=92, subsampling=0)
+                mime = "image/jpeg"
+            else:
+                flatten_to_rgb(oriented).save(buffer, format="PNG")
+                mime = "image/png"
             raw = buffer.getvalue()
-            mime = "image/png"
         else:
             raw = path.read_bytes()
             mime = Image.MIME.get(image_format or "") or mimetypes.guess_type(path.name)[0] or "image/png"
