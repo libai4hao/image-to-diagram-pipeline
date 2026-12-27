@@ -11,17 +11,18 @@ jobs:
   render:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       # Option A: vendor this project under tools/image-to-diagram-pipeline.
       - name: Install diagram pipeline
         run: python -m pip install -e ./tools/image-to-diagram-pipeline
+      # --root . trusts the checked-out repo so manifest outputs like ../build land outside docs/diagrams
       - name: Render existing graph documents
-        run: img2diagram batch ./docs/diagrams/manifest.json --report ./build/diagram-report.json
+        run: img2diagram batch ./docs/diagrams/manifest.json --root . --report ./build/diagram-report.json
       - name: Upload rendered diagrams
         uses: actions/upload-artifact@v4
         with:

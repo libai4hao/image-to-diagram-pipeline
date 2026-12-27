@@ -81,6 +81,7 @@ def test_partial_object_layers_over_the_defaults():
         {"text_scale": float("inf")},
         {"cycle_backedge_ratio": 1.5},
         {"hybrid_depth": -1},
+        {"hybrid_depth": 0},
         {"max_side_edges": "2"},
     ],
 )

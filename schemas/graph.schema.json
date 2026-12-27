@@ -17,8 +17,8 @@
       "properties": {"rows": {"const": 2}, "columns": {"const": 2}},
       "additionalProperties": true
     },
-    "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}},
-    "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}},
+    "nodes": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/$defs/node"}},
+    "edges": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/edge"}},
     "quadrants": {"type": "array", "items": {"$ref": "#/$defs/quadrant"}},
     "uncertain": {"type": ["array", "null"], "items": {"type": "string", "pattern": "\\S"}}
   },
@@ -54,7 +54,7 @@
           "description": "Obsidian Canvas colour index 1-6",
           "oneOf": [
             {"type": "integer", "minimum": 1, "maximum": 6},
-            {"type": "string", "pattern": "^[1-6]$"},
+            {"type": "string", "pattern": "^\\s*[1-6]\\s*$"},
             {"type": "null"}
           ]
         },
@@ -95,7 +95,7 @@
           "description": "Obsidian Canvas colour index 1-6",
           "oneOf": [
             {"type": "integer", "minimum": 1, "maximum": 6},
-            {"type": "string", "pattern": "^[1-6]$"},
+            {"type": "string", "pattern": "^\\s*[1-6]\\s*$"},
             {"type": "null"}
           ]
         },

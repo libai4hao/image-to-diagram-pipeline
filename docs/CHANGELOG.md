@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased - 0.7.4 一致性与契约修补
+
+收尾 0.7.3 之后的人工一致性复核，处理文档/示例/契约偏差与 `hybrid_depth=0` 丢节点问题，不改视觉模型调用与缓存键。
+
+- **`hybrid_depth=0` 丢子节点**：此前校验只拒绝 `<0`，`density=hybrid, hybrid_depth=0` 时根节点是唯一独立卡片，而根卡片按设计只显示标题，导致所有后代从 Canvas 消失，与文档“每个节点只出现一次”矛盾。现在 `LayoutOptions` 构造与 `from_dict` 都要求 `hybrid_depth >= 1`（报 `ValueError`；渲染入口转 `RenderingError`，HTTP 返回 422），并补回归用例。
+- **JSON Schema 与运行时口径对齐**：节点 `color`、象限 `canvas_color` 的 schema 模式允许首尾空白，与运行时一致；顶层 `nodes`/`edges` 增加 `maxItems`（5000/10000）与运行时规模上限对齐；契约测试补首尾空白与超限节点/边 4 条用例。象限条目合计上限仍是跨象限聚合，由运行时校验，文档已注明。
+- **文档修订**：README 修正 `0.3.x` 旧版本措辞、“两条命令”计数、`cli.py` 子命令说明、`serve` 缺少 `--cache`、架构图空间信息措辞、`hybrid_depth >= 1`；`docs/API.md` 澄清缓存开关按子命令区分（`batch` 只有 `--no-cache`，强制刷新用任务字段 `force_refresh`）、配置 flag 仅 `run`/`extract` 提供、400/500 状态码说明与批处理报告顶层 `manifest` 字段；`docs/GRAPH-SCHEMA.md` 修正 `uncertain` 表述、规模上限与两份校验的分工说明。
+- **集成示例**：`integrations/github-actions.yml` 升级为 `actions/checkout@v7` 与 `actions/setup-python@v7`（避免 Node.js 20 弃用警告），`batch` 示例补 `--root .` 使 Manifest 目录外的 `../build` 输出可通过路径围栏。
+- **测试**：514 通过（新增 6 条：`hybrid_depth=0` 校验、布局 JSON 拒绝 0、schema 首尾空白 2 条、节点/边超限 2 条）；`ruff check` 与 `ruff format --check` 干净。版本号 0.7.3 → 0.7.4。
+
 ## Unreleased - 0.7.3 第二轮复核修复
 
 按第二轮外部评审复核后按推荐顺序落地：批处理目录撞车缺口、`finish_reason` 截断防重复付费、批处理续跑与退避重试、缓存下沉到统一提取入口、布局与渲染共用卡片内容构造器，以及模型坐标提取改为可选（默认关闭）。

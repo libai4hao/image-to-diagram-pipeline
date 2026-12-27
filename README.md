@@ -11,7 +11,7 @@
 [可选] 拼接、对齐、去除遮挡
         │
         ▼
-视觉模型提取节点、层级、箭头、标签、空间信息
+视觉模型提取节点、层级、箭头与标签（可选还原空间坐标）
         │
         ▼
 统一 graph.json（可人工校对、长期保存）
@@ -163,7 +163,7 @@ img2diagram render .\samples\mindmap-branches-15\graph.json --format both --outp
 ```text
 image-to-diagram-pipeline/
 ├── src/img2diagram/
-│   ├── cli.py                 # CLI：merge / extract / render / run
+│   ├── cli.py                 # CLI：merge / extract / render / run / batch / serve
 │   ├── __main__.py            # python -m img2diagram 入口
 │   ├── schema.py              # graph.json 校验、层级处理与图层警告
 │   ├── model.py               # 校验后的冻结 Graph/Node/Edge/Quadrant 类型视图
@@ -216,7 +216,7 @@ image-to-diagram-pipeline/
 - 视觉模型提取质量取决于原图清晰度、遮挡、模型能力；生成 `graph.json` 后建议人工校对。
 - Mermaid `mindmap` 适合表达层级，但不能精确固定每个分支的像素坐标；需要空间还原时使用 Canvas。
 - `matrix` 当前支持标准 2×2 四象限布局；SWOT 会校验四个象限位置完整且不重复。更复杂的 N×M 矩阵可在后续扩展 schema。
-- Canvas 默认把每个一级分支渲染为一个可编辑卡片，分支内部以 Markdown 层级列表呈现；`graph.json` 始终保留每个独立子节点。需要逐节点卡片时用 `LayoutOptions(density="node")`（每个节点一张卡、父子连边），`density="hybrid"` 则只把深度 ≤ `hybrid_depth` 的节点独立成卡，更深的节点只折叠进其最近的独立祖先卡片（每个节点只出现一次；深度恰为 `hybrid_depth` 的卡片折叠其全部后代）。同一套选项在 CLI / HTTP / Manifest 里都用 JSON 传入，例如 `img2diagram render graph.json --layout '{"density": "node"}'`。
+- Canvas 默认把每个一级分支渲染为一个可编辑卡片，分支内部以 Markdown 层级列表呈现；`graph.json` 始终保留每个独立子节点。需要逐节点卡片时用 `LayoutOptions(density="node")`（每个节点一张卡、父子连边），`density="hybrid"` 则只把深度 ≤ `hybrid_depth` 的节点独立成卡（`hybrid_depth` 须为 ≥1 的整数，默认 1），更深的节点只折叠进其最近的独立祖先卡片（每个节点只出现一次；深度恰为 `hybrid_depth` 的卡片折叠其全部后代）。同一套选项在 CLI / HTTP / Manifest 里都用 JSON 传入，例如 `img2diagram render graph.json --layout '{"density": "node"}'`。
 - 付费的那一步在 `Extractor` 之后，可通过 `DiagramPipeline(extractor=...)` 换成别的供应商或测试样例，缓存与并发合并由 `CachingExtractor` 包在外面。
 
 ## 测试与静态检查
@@ -227,7 +227,7 @@ python -m ruff check .
 python -m ruff format --check .
 ```
 
-两条命令都会在 CI（`.github/workflows/ci.yml`）里跑：Linux 上跑 Python 3.10 与 3.13、Windows 上跑 3.13，执行测试与 lint；另有一个 job 构建 wheel 并校验 `py.typed` 与打包进 wheel 的 Graph JSON Schema。包内已带 `py.typed`（PEP 561），下游可直接获得类型信息。
+以上三条命令都会在 CI（`.github/workflows/ci.yml`）里跑：Linux 上跑 Python 3.10 与 3.13、Windows 上跑 3.13，执行测试与 lint；另有一个 job 构建 wheel 并校验 `py.typed` 与打包进 wheel 的 Graph JSON Schema。包内已带 `py.typed`（PEP 561），下游可直接获得类型信息。
 
 ## License
 
@@ -242,8 +242,8 @@ MIT
 | 接入方式 | 适用情况 | 入口 |
 |---|---|---|
 | Python API | Python 服务、脚本、数据/文档流水线 | `from img2diagram import DiagramPipeline` |
-| HTTP API | Node.js、Java、.NET、其他语言 | `img2diagram serve`（`--host` / `--port` / `--reload`） |
-| CLI | 既有 shell / PowerShell / CI 步骤 | `img2diagram render` / `run` |
+| HTTP API | Node.js、Java、.NET、其他语言 | `img2diagram serve`（`--host` / `--port` / `--reload` / `--cache`） |
+| CLI | 既有 shell / PowerShell / CI 步骤 | `img2diagram extract` / `render` / `run` |
 | Batch Manifest | 一个项目中有多张图或多个子项目 | `img2diagram batch manifest.json` |
 | Renderer Plugin | 输出到自有 Wiki、CMS 或其他文本格式 | `register_renderer()` |
 
@@ -267,7 +267,7 @@ print(result.graph_path, result.output_paths)
 
 ### 安装卡在构建阶段时
 
-如果 `pip install -e .` 长时间停在 setuptools 构建（CPU 占用升高、迟迟不返回），改用非 editable 安装：`pip install .`，或从远端固定版本 `pip install "image-to-diagram-pipeline[extract] @ git+https://github.com/libai4hao/image-to-diagram-pipeline.git@v0.7.3"`。editable 安装只是开发期便利，运行时不需要。
+如果 `pip install -e .` 长时间停在 setuptools 构建（CPU 占用升高、迟迟不返回），改用非 editable 安装：`pip install .`，或从远端固定版本 `pip install "image-to-diagram-pipeline[extract] @ git+https://github.com/libai4hao/image-to-diagram-pipeline.git@v0.7.4"`。editable 安装只是开发期便利，运行时不需要。
 
 ### 批量接入
 
@@ -300,4 +300,4 @@ register_renderer("mywiki", lambda graph: f"# {graph['title']}\n", extension=".w
 artifacts = render_graph(graph, ("mywiki", "canvas"))
 ```
 
-注意：`0.3.x` 的公开 API 已作为推荐接入面，但仍处于 `0.x` 阶段。生产项目请锁定 tag/commit，并运行自己的契约测试；不要跟踪 `main`。
+注意：当前 `0.7.x` 的公开 API 已作为推荐接入面，但仍处于 `0.x` 阶段。生产项目请锁定 tag/commit，并运行自己的契约测试；不要跟踪 `main`。

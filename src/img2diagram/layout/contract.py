@@ -143,6 +143,12 @@ class LayoutOptions:
     mindmap_gutter: int = 60  # vertical gap between stacked branch cards
     mindmap_hgap: int = 120  # horizontal gap between root and branch columns
 
+    def __post_init__(self) -> None:
+        # hybrid_depth=0 会让根节点成为唯一独立卡片，而根卡片按设计只显示标题，
+        # 导致所有后代从版面消失；最小可用值是 1（一级分支独立成卡）。
+        if isinstance(self.hybrid_depth, bool) or not isinstance(self.hybrid_depth, int) or self.hybrid_depth < 1:
+            raise ValueError("hybrid_depth must be an integer of at least 1")
+
     @classmethod
     def compat(cls) -> LayoutOptions:
         """Pre-0.4 geometry: start alignment, no crossing pass, grid on any cycle."""
@@ -220,6 +226,8 @@ def _coerce_layout_value(name: str, raw: Any) -> Any:
             raise ValueError(f"{name} must be an integer")
         if raw < 0:
             raise ValueError(f"{name} must not be negative")
+        if name == "hybrid_depth" and raw < 1:
+            raise ValueError("hybrid_depth must be at least 1")
         return raw
     if name in _LAYOUT_NUMBERS:
         if isinstance(raw, bool) or not isinstance(raw, (int, float)):

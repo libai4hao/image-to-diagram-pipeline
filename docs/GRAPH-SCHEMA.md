@@ -58,9 +58,9 @@
 - `nodes[].id` / `label` 非空且唯一；`order` 必须是整数；`x`/`y` 为数值，`width`/`height` 为正数；坐标与尺寸绝对值不超过 JavaScript 安全整数 `9007199254740991`；`shape` 只能取 `rect`、`round`、`pill`、`diamond`；`color` 只接受 Canvas 颜色编号 1–6（整数或数字字符串）。
 - `edges[].from` / `to` 必须引用已有节点（非空白字符串）；`directed` 可为布尔或 `null`——只有 `false` 表示无向，`null` 与缺省一样按有向处理；`label` 必须是字符串。
 - 边 `color` 只接受 Canvas 颜色编号 `"1"`–`"6"` 或十六进制颜色（首尾空白会被忽略）；象限 `canvas_color`（可选）同节点 `color`，只接受 1–6。
-- 规模上限（所有入口统一强制，超限报校验错误 / HTTP `422`）：节点不超过 5000、边不超过 10000、象限条目合计不超过 5000（`schema.py` 的 `MAX_GRAPH_NODES` / `MAX_GRAPH_EDGES` / `MAX_MATRIX_ITEMS`）。
+- 规模上限（所有入口统一强制，超限报校验错误 / HTTP `422`）：节点不超过 5000、边不超过 10000（JSON Schema 也以 `maxItems` 声明）、象限条目合计不超过 5000（合计是跨象限聚合值，由运行时校验，JSON Schema 无法表达；`schema.py` 的 `MAX_GRAPH_NODES` / `MAX_GRAPH_EDGES` / `MAX_MATRIX_ITEMS`）。
 - 象限 `color` / `fill` 必须是十六进制颜色（`#RGB` 或 `#RRGGBB`，首尾空白忽略）；四个 `position` 必须齐全且不重复。
-- `uncertain` 必须是非空字符串数组。
+- `uncertain` 必须是字符串数组（可以为空数组），其中每一项必须含非空白字符。
 - 与 `kind` 无关：`nodes`、`edges`、`quadrants` 只要出现在文档里，就必须满足上述形状与引用规则。即使该类型不渲染它们（mindmap 的 `edges`、matrix 的 `nodes`），`Graph.from_dict()` 也会解析整个文档，跳过校验只会把校验错误变成模型层的 `KeyError`。
 
 任一字段类型不符都统一抛 `GraphValidationError`，不会让内部 `TypeError` 泄漏到调用方。
@@ -99,7 +99,7 @@ Canvas 使用四张固定坐标卡片保持 2×2 空间关系；Mermaid 使用�
 
 Python 侧的 `validate_graph()` 还会检查 JSON Schema 难以表达的引用关系，例如 mindmap 的 parent 必须存在、不得形成环，process/graph 的边必须引用已有节点，以及 matrix 四个象限的位置必须齐全且不重复。两层校验建议同时使用。
 
-两份校验的严格程度已对齐：schema 允许 `matrix_type: null`（非 matrix 类型常见），也允许颜色首尾空白；`title`、`id`、`label`、`uncertain` 条目在两边都要求含非空白字符。运行时比 schema 多出的规则（引用存在性、parent 环、四象限齐全）属于引用层，schema 无法表达，`test_schema_contract.py` 用同一批样例同时跑两个校验器防止再次漂移。
+两份校验共享同一套字段规则：schema 允许 `matrix_type: null`（非 matrix 类型常见），也允许颜色首尾空白（节点 `color`、边 `color`、象限 `canvas_color` / `color` / `fill`）；`title`、`id`、`label`、`uncertain` 条目在两边都要求含非空白字符；节点与边数量上限也在 schema 中以 `maxItems` 声明。运行时比 schema 多出的规则属于引用/聚合层（引用存在性、parent 环、四象限齐全、象限条目合计上限），schema 无法表达，`test_schema_contract.py` 用同一批样例同时跑两个校验器防止再次漂移。
 
 ## 提取不确定性与警告
 

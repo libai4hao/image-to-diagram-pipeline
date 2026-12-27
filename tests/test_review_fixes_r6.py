@@ -16,8 +16,10 @@ from img2diagram import (
     DiagramPipeline,
     Extraction,
     LayoutOptions,
+    RenderingError,
     VisionExtractor,
     layout,
+    render_graph,
 )
 from img2diagram.batch import BatchError, _effective_workers, run_manifest
 from img2diagram.cache import DirCache
@@ -150,6 +152,22 @@ def test_hybrid_depth_two_shows_each_node_in_exactly_one_card():
     width = options.mindmap_branch_width
     assert plan.boxes["a"].h == measurer.card_size("甲", "", width=width)[1]
     assert plan.boxes["b"].h == measurer.card_size("乙", "丙\n丁", width=width)[1]
+
+
+def test_hybrid_depth_zero_is_rejected_instead_of_dropping_descendants():
+    graph = {
+        "schema_version": "1.0",
+        "title": "m",
+        "kind": "mindmap",
+        "root": "r",
+        "nodes": [{"id": "r", "label": "根"}, {"id": "a", "label": "甲", "parent": "r"}],
+    }
+    with pytest.raises(ValueError, match="hybrid_depth"):
+        LayoutOptions(density="hybrid", hybrid_depth=0)
+    with pytest.raises(ValueError, match="hybrid_depth"):
+        LayoutOptions.from_dict({"density": "hybrid", "hybrid_depth": 0})
+    with pytest.raises(RenderingError, match="hybrid_depth"):
+        render_graph(graph, ("canvas",), layout_options={"density": "hybrid", "hybrid_depth": 0})
 
 
 def test_hybrid_depth_one_still_folds_the_whole_branch_subtree():
